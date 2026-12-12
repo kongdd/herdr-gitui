@@ -27,6 +27,24 @@ test('Explorer never passes a remote path to a local file manager', async () => 
   assert.deepEqual(calls, [['-a', 'Explorer'], ['-a', 'Finder']]);
 });
 
+test('Windows and Linux use local launchers for the same four toolbar actions', async () => {
+  for (const platform of ['windows', 'linux']) {
+    const cwd = platform === 'windows' ? 'C:\\my repo' : '/my repo';
+    const calls = [];
+    const exec = (cmd, args) => {
+      calls.push([cmd, ...args]);
+      return { code: 0, stdout: cwd + '\r\n' };
+    };
+    for (const app of ['gitui', 'vscode', 'zed', 'explorer'])
+      await openProject(app, location({}, { cwd }, [], platform), exec);
+    assert.deepEqual(calls, [
+      ['git', '-C', cwd, 'rev-parse', '--show-toplevel'],
+      ['gitui-launcher', cwd], ['code', cwd], ['zed', cwd],
+      [platform === 'windows' ? 'explorer.exe' : 'xdg-open', cwd],
+    ]);
+  }
+});
+
 test('GitUI resolves the focused terminal, not a stale pane or space', async () => {
   const focus = { pane: 'p', terminal: 't1', cwd: '/new repo/src' };
   const repo = location({ machine: 'mac' }, focus, [{ pane: 'p', cwd: '/gone' }]);

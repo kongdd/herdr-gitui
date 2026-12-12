@@ -24,17 +24,25 @@ test('install twice: preserve other extensions, layouts and keybindings', t => {
   assert.throws(run, /Ctrl\+V/);
   writeFileSync(keys, JSON.stringify({ terminal: { 'cmd-v': 'custom.command' } }));
   assert.throws(run, /Cmd\+V/);
+  const modifier = process.platform === 'darwin' ? 'cmd' : 'ctrl';
+  writeFileSync(keys, JSON.stringify({ terminal: { [`${modifier}-shift-g`]: 'custom.command' } }));
+  assert.throws(run, /shift-g/);
   assert.equal(json(settings).packages.length, 2);
   writeFileSync(keys, JSON.stringify({ terminal: {
     'ctrl-v': 'terminal.paste_image', 'cmd-v': 'terminal.paste', 'cmd-alt-v': 'pi-clipboard.pi-image',
+    ...(modifier === 'ctrl' && { 'ctrl-shift-c': 'terminal.copy' }),
   } }));
   run(); run();
   assert.deepEqual(readdirSync(pi), ['settings.json']);
   assert.deepEqual(json(settings), { packages: ['npm:other', './apps/pi-kongdd'] });
   assert.deepEqual(json(keys).terminal, {});
   assert.equal(json(keys).global['cmd-v'], 'terminal.paste');
-  assert.equal(json(keys)['layout:main-gitui']['cmd-v'], 'gitui.paste');
-  assert.equal(json(keys)['layout:main-gitui']['ctrl-v'], 'pi-clipboard.paste-image');
+  if (modifier === 'ctrl') assert.equal(json(keys).global['ctrl-shift-c'], 'terminal.copy');
+  assert.deepEqual(json(keys)['layout:main-gitui'], {
+    'cmd-v': 'gitui.paste', 'ctrl-v': 'pi-clipboard.paste-image',
+    'secondary-shift-g': 'gitui.gitui', 'secondary-shift-c': 'gitui.vscode',
+    'secondary-shift-z': 'gitui.zed', 'secondary-shift-e': 'gitui.explorer',
+  });
   assert.equal(json(keys)['layout:custom'], undefined);
   assert.deepEqual(json(layout), { id: 'tabs', type: 'block', content: { mod: 'sheet-tabs' } });
   assert.equal(readlinkSync(join(app, 'mods/pi-clipboard')), join(root, 'mods/pi-clipboard'));

@@ -18,11 +18,15 @@
 | `mods/pi-clipboard/` | 远端 Pi 贴图 |
 | `{keys,settings}.json` | Herdr 快捷键和偏好 |
 
-直接修改仓库根目录下的配置文件。安装器将布局和插件软链接到 `~/.config/herdr-app/`（可用 `HERDR_APP_HOME` 指定）。GitUI 自行管理偏好设置。已有不同的偏好设置会保留；不同的快捷键仅合并剪贴板绑定，遇到 Ctrl+V 或 Cmd+V 冲突则停止。原文件备份在 Herdr 配置目录的 `backups/herdr-gitui-*/`。不管理会话、窗口状态或 Pi 配置。
+直接修改仓库根目录下的配置文件。安装器将布局和插件软链接到 `~/.config/herdr-app/`（可用 `HERDR_APP_HOME` 指定）。GitUI 自行管理偏好设置。已有不同的偏好设置会保留；不同的快捷键仅合并剪贴板和应用启动绑定，遇到自定义绑定冲突则停止。原文件备份在 Herdr 配置目录的 `backups/herdr-gitui-*/`。不管理会话、窗口状态或 Pi 配置。
 
 安装时只启用 `main-gitui`，不改写其他布局。若 Herdr 仍缓存旧插件，切到 `main` 再切回即可。
 
-右上角的 Explorer 按钮打开当前目录，未安装时改用 Finder。远端会话仅启动应用，不传入远端路径。
+在 `main-gitui` 布局中，按 **⌘⇧**（Windows/Linux 为 **Ctrl+Shift**）加 **G / C / Z / E**，分别等同于点击右上角的 **GitUI / VS Code / Zed / Explorer**。
+
+Windows/Linux 的启动按钮需要 `git`、`gitui-launcher`、`code`、`zed` 在 PATH 中。该布局的 **Ctrl+Shift+C** 改为打开 VS Code，不再复制。
+
+Explorer 打开当前目录（macOS 未安装时改用 Finder，Windows 用文件资源管理器，Linux 用 `xdg-open`）。远端会话不传入远端路径。
 
 ## Agents 任务摘要
 

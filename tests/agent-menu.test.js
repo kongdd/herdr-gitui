@@ -11,14 +11,19 @@ globalThis.host = {
   nextCommand: () => { const key = command; command = null; return key || new Promise(() => {}); },
   props: () => popup.props, theme: () => ({}), closeOverlay() {},
   terminals: () => terminals, panes: () => panes, keys: () => [], window: () => ({}),
+  spaces: () => [{ active: true, folder: '/project' }],
+  exec: (cmd, args) => {
+    calls.push([cmd, ...args]);
+    return { code: 0, stdout: '/repo\n' };
+  },
   run: (...args) => calls.push(args),
 };
 const mocks = {
   herdr: `export const { openOverlay, props, theme, closeOverlay, terminals, panes, run,
-    checking, nextCommand, exec, focused, hc, notify, spaces, layout, setShared, shared, keys, window } = globalThis.host`,
-  'gpui-kit': 'export class View {} export const div = globalThis.element, image = div, svg = div;',
-  'gpui-base': 'export const h_flex = globalThis.element, v_flex = h_flex;',
-  './tabs.js': 'export default class Tabs {}',
+    checking, nextCommand, exec, focused, hc, notify, spaces, layout, setShared, shared, keys, window,
+    layoutOptions, settings } = globalThis.host`,
+  'gpui-kit': 'export class View {} export const div = globalThis.element, image = div, svg = div, PathBuilder = div, Background = div;',
+  'gpui-base': 'export const h_flex = globalThis.element, v_flex = h_flex, Button = h_flex, ScrollHandle = h_flex;',
   './sheet-side/main.js': `export default class {
     render() { return globalThis.host.panes().find(p => p.focused)?.terminal; }
   } export const formatShortcut = () => "";`,
@@ -35,7 +40,7 @@ globalThis.element = () => new Proxy({}, {
     return value => { target[key] = value; return el; };
   },
 });
-const { openAddressMenu, watchPaste } = await import('../mods/gitui/address.js');
+const { openAddressMenu, paste } = await import('../mods/gitui/address.js');
 const { default: GitUI } = await import('../mods/gitui/main.js');
 const { openTabMenu } = await import('../mods/gitui/menu.js');
 
@@ -49,22 +54,39 @@ test('Agents reads live focus on each root render without a hover or timer', () 
   assert.equal(view.render(), 'mac/t2');
 });
 
-test('Cmd+V copies the hovered address, otherwise pastes once even with the sidebar hidden', async () => {
-  const cx = { spawn: fn => fn(cx), write_to_clipboard: text => calls.push(['copy', text]) };
-  async function dispatch(list) {
-    command = 'paste';
-    watchPaste(cx, list);
+test('Only the toolbar opens projects, not the tab overflow popup', async () => {
+  const cx = { new() {}, spawn: fn => fn(cx) };
+  async function launch(id, props = { part: 'tabs' }) {
+    popup = { props };
+    command = id;
+    new GitUI().init({}, cx);
     await new Promise(resolve => setImmediate(resolve));
     return calls.splice(0);
   }
-  const list = { hovered: 'helper-t1-mac/t2', rowAddresses: new Map([['helper-t1-mac/t2', 'mac/t2']]) };
-  assert.deepEqual(await dispatch(list), [['copy', 'mac/t2']]);
-  list.rowAddresses.clear();
-  assert.deepEqual(await dispatch(list), [['terminal.paste']]);
-  assert.deepEqual(await dispatch(), []);
+  panes = [];
+  assert.deepEqual(await launch('gitui'), [
+    ['/usr/bin/git', '-C', '/project', 'rev-parse', '--show-toplevel'],
+    ['/Applications/GitUI.app/Contents/MacOS/gitui-launcher', '/repo'],
+  ]);
+  for (const [id, name] of [['vscode', 'Visual Studio Code'], ['zed', 'Zed'], ['explorer', 'Explorer']])
+    assert.deepEqual(await launch(id), [['/usr/bin/open', '-a', name, '/project']]);
+  assert.deepEqual(await launch('zed', { part: 'tabs', hidden: ['tab1'] }), []);
+  assert.deepEqual(await launch('paste'), []);
   hidden = true;
-  assert.deepEqual(await dispatch(), [['terminal.paste']]);
+  assert.deepEqual(await launch('paste'), [['terminal.paste']]);
   hidden = false;
+});
+
+test('Cmd+V copies the hovered address, otherwise pastes once', () => {
+  const cx = { write_to_clipboard: text => calls.push(['copy', text]) };
+  function dispatch(list) {
+    paste(cx, list);
+    return calls.splice(0);
+  }
+  const list = { hovered: 'helper-t1-mac/t2', rowAddresses: new Map([['helper-t1-mac/t2', 'mac/t2']]) };
+  assert.deepEqual(dispatch(list), [['copy', 'mac/t2']]);
+  list.rowAddresses.clear();
+  assert.deepEqual(dispatch(list), [['terminal.paste']]);
 });
 
 function contextMenu() {

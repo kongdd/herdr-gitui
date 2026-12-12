@@ -10,6 +10,16 @@ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarM
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+const apps = new Map([["explorer", "Explorer"], ["gitui", "GitUI"], ["vscode", "VS Code"], ["zed", "Zed"]]);
+
+export function openApp(id, cx) {
+  if (!apps.has(id)) return;
+  const target = location(spaces().find(s => s.active), focused(), panes(), window()?.platform);
+  cx.spawn(async () => {
+    try { await openProject(id, target, exec, hc); }
+    catch (e) { notify({ title: apps.get(id), body: String(e.message || e), level: "error" }); }
+  });
+}
 
 // A tab Herdr named (unnamed, or after its program) follows its agent's live
 // title, as the agents list does; a name the person gave stays.
@@ -238,8 +248,7 @@ export default class Tabs extends View {
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     const panels = enabled.filter(id => id === "files" || id === "changes");
     const toolWidth = tabRoom < 300 ? 26 : 32;
-    const apps = [["explorer", "Explorer"], ["gitui", "GitUI"], ["vscode", "VS Code"], ["zed", "Zed"]];
-    const tabWidth = tabRoom - (panels.length + apps.length) * (toolWidth + 4);
+    const tabWidth = tabRoom - (panels.length + apps.size) * (toolWidth + 4);
     const narrowTab = tabWidth < 145;
 
     const stop = (_e, cx) => cx.stop_propagation();
@@ -330,13 +339,7 @@ export default class Tabs extends View {
         (_, cx) => this.choosePanel(space, on ? null : id, cx), on);
     };
     const appButton = (id, label) => tool(`open-${id}`, label,
-      image(`mods/gitui/assets/${id}.png`).size(id === "gitui" ? 22 : 16), (_, cx) => {
-        const target = location(spaces().find(s => s.active), focused(), panes());
-        cx.spawn(async () => {
-          try { await openProject(id, target, exec, hc); }
-          catch (e) { notify({ title: label, body: String(e.message || e), level: "error" }); }
-        });
-      });
+      image(`mods/gitui/assets/${id}.png`).size(id === "gitui" ? 22 : 16), (_, cx) => openApp(id, cx));
     const windowIcon = name => svg(`mods/tabs/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
     return h_flex().id("sheet-tab-row").relative().size_full().min_w(0).pl(left).pr(right)
@@ -364,7 +367,7 @@ export default class Tabs extends View {
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center().gap(4)
         .when(panels.includes("files"), el => el.child(panelButton("files", "Files", "mods/gitui/assets/file.svg")))
         .when(panels.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/gitui/assets/changes.svg")))
-        .children(apps.map(([id, label]) => appButton(id, label)))
+        .children(Array.from(apps, ([id, label]) => appButton(id, label)))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))

@@ -1,9 +1,9 @@
 import { View } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { closeOverlay, exec, focused, hc, notify, panes, props, spaces, theme } from "herdr";
-import { closeAgent, closeSubagents, watchPaste } from "./address.js";
+import { checking, closeOverlay, exec, focused, hc, nextCommand, notify, panes, props, spaces, theme, window } from "herdr";
+import { closeAgent, closeSubagents, paste } from "./address.js";
 import { location, openProject } from "./repository.js";
-import Tabs from "./tabs.js";
+import Tabs, { openApp } from "./tabs.js";
 import Menu from "./menu.js";
 import SheetSide from "./sheet-side/main.js";
 
@@ -32,12 +32,21 @@ export default class GitUI extends View {
     else if (options?.target && (options.tab === "tab" || options.tab === "pane")) this.child = cx.new(Menu, options);
     // Read live focus in the root render; retained child views can keep stale agent selection.
     else if (options?.sidebar === "sheet-side") this.side = new SheetSide(options, cx);
-    if (options?.part === "tabs" || this.side?.agents) watchPaste(cx, this.side?.agents);
+    const list = this.side?.agents;
+    const toolbar = options?.part === "tabs" && !options.hidden;
+    if (checking() || (!toolbar && !list)) return;
+    cx.spawn(async cx => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "paste") paste(cx, list);
+        else if (toolbar) openApp(command, cx);
+      }
+    });
   }
 
   open(launcher, cx) {
     if (this.busy) return;
-    const repo = location(spaces().find(s => s.active), focused(), panes());
+    const repo = location(spaces().find(s => s.active), focused(), panes(), window()?.platform);
     this.busy = true;
     cx.notify();
     cx.spawn(async cx => {

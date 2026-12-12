@@ -67,6 +67,10 @@
     "ctrl-v": "terminal.paste_image"
   },
   "layout:main-gitui": {
+    "secondary-shift-g": "gitui.gitui",
+    "secondary-shift-c": "gitui.vscode",
+    "secondary-shift-z": "gitui.zed",
+    "secondary-shift-e": "gitui.explorer",
     "cmd-v": "gitui.paste",
     "ctrl-v": "pi-clipboard.paste-image"
   },

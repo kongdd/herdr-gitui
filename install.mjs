@@ -51,19 +51,38 @@ function keys() {
   const global = keys.global ??= {};
   const terminal = keys.terminal ??= {};
   const section = keys[`layout:${layout}`] ??= {};
-  const action = defaults[`layout:${layout}`]['ctrl-v'];
+  const bindings = defaults[`layout:${layout}`];
+  const action = bindings['ctrl-v'];
   for (const binding of [global, terminal, section]) {
     const key = binding['ctrl-v'];
     if (key && !['terminal.paste_image', 'k-attach.paste-image', action].includes(key))
       throw Error(`Ctrl+V 已绑定 ${key}，未覆盖`);
   }
-  const paste = defaults[`layout:${layout}`]['cmd-v'];
+  const paste = bindings['cmd-v'];
   for (const binding of [global, terminal, section]) {
     const key = binding['cmd-v'];
     if (key && key !== 'terminal.paste' && key !== paste)
       throw Error(`Cmd+V 已绑定 ${key}，未覆盖`);
   }
   // Terminal bindings take precedence over layout bindings.
+  for (const [key, command] of Object.entries(bindings)) {
+    if (!key.startsWith('secondary-')) continue;
+    const native = key.replace('secondary', process.platform === 'darwin' ? 'cmd' : 'ctrl');
+    for (const name of [key, native]) {
+      // Keep the default Windows/Linux copy shortcut in other layouts.
+      if (native === 'ctrl-shift-c' && terminal[name] === 'terminal.copy') {
+        global[name] ??= terminal[name];
+        delete terminal[name];
+      }
+      for (const binding of [terminal, section, global]) {
+        const value = binding[name];
+        if (value && value !== command &&
+            !(binding === global && native === 'ctrl-shift-c' && value === 'terminal.copy'))
+          throw Error(`${native} 已绑定 ${value}，未覆盖`);
+      }
+    }
+    section[key] = command;
+  }
   global['cmd-v'] = 'terminal.paste';
   section['cmd-v'] = paste;
   delete terminal['cmd-v'];
