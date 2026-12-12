@@ -14,5 +14,6 @@
     "main-gitui": {
       "pane_gaps": "8"
     }
-  }
+  },
+  "appearance": "light"
 }

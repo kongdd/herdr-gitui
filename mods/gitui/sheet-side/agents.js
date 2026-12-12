@@ -1,6 +1,6 @@
-import { hiddenMachines, machineOf } from "./machines.js";
+import { hiddenMachines, hiddenSpaces, machineOf } from "./machines.js";
 import { addressMenu } from "../address.js";
-import { inkOn, mix } from "../colors.js";
+import { sidebarRow } from "../colors.js";
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
@@ -46,12 +46,13 @@ function labelsFor(list, all) {
     const live = clean(lead?.title);
     const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
     const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
-    const task = piTask(a, terminalsByAddress.get(a.address)) || a.pane_name;
+    const message = piTask(a, terminalsByAddress.get(a.address));
+    const task = message || a.pane_name;
     const fallback = tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : a.title || a.program?.name;
     const app = appName(a);
     const label = task || (fallback === a.address ? app : taskTitle(fallback));
     const detail = !task && /^\d+$/.test(label) ? null : label;
-    const entry = { label, detail, app };
+    const entry = { label, detail, app, message };
     labels.set(a.address, entry);
     const key = JSON.stringify([a.space, detail && detail !== app ? detail : a.space_name]);
     if (!groups.has(key)) groups.set(key, []);
@@ -204,7 +205,7 @@ export class AgentList {
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
-  agentRow(t, id, address, selected, height) {
+  agentRow(t, id, address, selected, height, hasMessage = false) {
     this.rowAddresses.set(id, address);
     const hovered = this.hovered === id;
     const row = h_flex().id(id).relative().h(height).rounded(6).flex_none().items_center().cursor_pointer()
@@ -215,19 +216,13 @@ export class AgentList {
         cx.notify();
       });
     const color = t.spaceColor;
-    const bar = selected ? 16 : 12;
-    if (inkOn(t.chrome) === "#000000") {
-      row.bg(selected ? "#d6e8ff" : "#ffffff").when(!selected, el => el.hover(s => s.bg("#e9eff6")));
-    } else {
-      const tint = color ? mix(t.foreground, color, 0.18) : t.foreground;
-      row.bg(tint + (selected ? "2a" : "12")).when(!selected, el => el.hover(s => s.bg(tint + "1c")));
-    }
-    return row
+    const bar = hasMessage ? height - (selected ? 12 : 16) : selected ? 16 : 12;
+    return sidebarRow(row, t, selected, color)
       .when(color, el => el.child(div().absolute().left(3).top((height - bar) / 2)
         .w(hovered ? 4 : selected ? 3 : 2).h(bar).rounded_full().bg(hovered ? color : color + "cc")));
   }
 
-  row(t, a, { label, detail, app, number }, members, now, byPriority, folded, forced) {
+  row(t, a, { label, detail, app, number, message }, members, now, byPriority, folded, forced) {
     const toggle = (_e, cx) => {
       cx.stop_propagation();
       saveHelperChoices({ ...helperChoices(), [a.address]: !folded });
@@ -235,24 +230,23 @@ export class AgentList {
     };
     const duration = age(now - this.changed[a.address].at);
     const machine = machineOf(a.address);
-    const full = byPriority || a.pinned;
-    const title = full ? a.space_name || label : detail ?? (app || label);
+    const full = byPriority || a.pinned || !!message;
+    const title = full ? a.space_name || (message && app) || label : detail ?? (app || label);
     const badge = [showApp(app, title) && app, number].filter(Boolean).join(" ");
     const showDetail = full && detail && detail !== title && detail.toLowerCase() !== app.toLowerCase();
-    const stacked = showDetail && (title + badge + detail).replace(/[^\x00-\x7f]/g, "xx").length > 16;
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     const id = `agent-${a.address}`;
-    return this.agentRow(t, id, a.address, a.focused, stacked ? 46 : 30).on_mouse_down("right", addressMenu(a.address))
+    return this.agentRow(t, id, a.address, a.focused, showDetail ? 46 : 30, showDetail)
+      .on_mouse_down("right", addressMenu(a.address))
       .mt(3).pl(10).pr(8).gap(5)
-      .when(stacked, el => el.pb(16).child(div().absolute().left(10).right(8).bottom(4).truncate()
+      .when(showDetail, el => el.pb(16).child(div().absolute().left(10).right(8).bottom(4).truncate()
         .text_size(11.5).text_color(t.muted).child(detail)))
       .tooltip([a.space_name, number, detail !== a.space_name && detail, app, machine].filter(Boolean).join(" · "))
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .child(h_flex().flex_1().min_w(0).items_center().gap(5)
         .child(div().min_w(0).truncate().text_color(t.foreground)
           .when(this.hovered !== id && (full || a.focused), el => el.font_semibold()).child(title))
-        .when(badge, el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(badge)))
-        .when(showDetail && !stacked, el => el.child(div().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(detail))))
+        .when(badge, el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(badge))))
       .when(members.length > 0, el => el.child(h_flex().id(`helper-fold-${a.address}`).gap(2).flex_none().items_center()
         .text_size(11.5).text_color(folded ? t[helperStatus] ?? t.dim : t.dim)
         .when(!forced, btn => btn.h(18).px(3).rounded(4).cursor_pointer()
@@ -295,7 +289,10 @@ export class AgentList {
     const all = agents();
     this.track(all, now);
     const hidden = hiddenMachines();
-    const visible = a => !hidden.has(machineOf(a.address));
+    const hiddenBySpace = hiddenSpaces();
+    // Helper terminals can appear under another space's agent without a space field of their own.
+    const excluded = new Set(all.filter(a => hiddenBySpace.has(a.space)).map(a => a.address));
+    const visible = a => !hidden.has(machineOf(a.address)) && !excluded.has(a.address);
     const list = all.filter(visible);
     return { list, empty: !all.length, rows: this.rows(t, rail, list, visible, now) };
   }

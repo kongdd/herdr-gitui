@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { homedir } from 'node:os';
 import { test } from 'node:test';
-import herdrTask from '../pi/herdr-task.js';
+import herdrTask from '../pi/herdr-task.ts';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -16,6 +17,20 @@ function agent(id, exec) {
   }
   return handlers;
 }
+
+test('SSH helpers without hc in PATH reuse the per-user executable', async () => {
+  const calls = [];
+  const handlers = agent('t6x', cmd => {
+    calls.push(cmd);
+    return cmd === 'hc' ? { code: 1, stderr: 'spawn hc ENOENT' } : { code: 0 };
+  });
+  for (const text of ['first', 'second']) {
+    handlers.input({ text, source: 'interactive' }, { mode: 'tui' });
+    await tick();
+  }
+  const local = `${homedir()}/.local/bin/hc`;
+  assert.deepEqual(calls, ['hc', local, local]);
+});
 
 test('Slow Herdr writes neither block input nor other terminals, and pending updates coalesce', async () => {
   const slow = Promise.withResolvers();

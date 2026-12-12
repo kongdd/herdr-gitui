@@ -3,7 +3,8 @@
 // its first terminal is in now, only where unusual: branch, ahead/behind. Agent state lives in the agents list, not here. Click to
 // switch, right-click for its menu, drag to reorder.
 
-import { hiddenMachines, machineEye } from "./machines.js";
+import { hiddenMachines, hiddenSpaces, machineEye, spaceEye } from "./machines.js";
+import { sidebarRow } from "../colors.js";
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
@@ -89,6 +90,15 @@ const colorFill = (t, color) => typeof color === "string" && /^#[0-9a-f]{6}$/i.t
 // Newer pictographs such as 🖥 may be drawn as emoji without VS16. A trailing
 // selector, modifier or joiner can signal that we matched only part of a glyph.
 const EMOJI = /^(?:[#*0-9]\uFE0F?\u20E3|\p{Regional_Indicator}{2}|(?:\p{Emoji_Presentation}|(?=[\u{1F000}-\u{1FFFF}])\p{Extended_Pictographic}|\p{Extended_Pictographic}(?=\uFE0F)|\p{Emoji_Modifier_Base}(?=\p{Emoji_Modifier}))\uFE0F?[\p{Emoji_Modifier}\u{E0020}-\u{E007F}]*(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{Emoji_Modifier}?)*)(?![\p{Grapheme_Extend}\p{Emoji_Modifier}\u200D])/u;
+
+function spaceBackground(row, t, w, fill) {
+  if (w.status !== "working" && w.status !== "done") {
+    return sidebarRow(row, t, w.active, fill, { card: false });
+  }
+  const color = t[w.status];
+  return row.bg(color + (w.active ? "38" : "1c"))
+    .when(!w.active, el => el.hover(s => s.bg(color + "29")));
+}
 
 // A space speaks up only when something in it needs you.
 function glyph(status) {
@@ -434,9 +444,10 @@ export class SpaceList {
   grouped(t, collapsed, sp, ms, colors) {
     const rows = this.ordered(sp, ms);
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
+    const hiddenBySpace = hiddenSpaces();
     const draw = r => {
       const fill = markFill(t, colors[r.w.id]);
-      return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp);
+      return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp, hiddenBySpace.has(r.w.id));
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -465,7 +476,7 @@ export class SpaceList {
       const badge = div().absolute().right(-3).bottom(-2).size(6).rounded(3).border_1().border_color(t.chrome).bg(connected ? t.ansi2 : t.dim);
       const head = h_flex().id(`machine-${m ?? "local"}`).h(26).flex_none().px(collapsed ? 0 : 8).gap(7).items_center().text_size(11).text_color(t.dim)
         .when(collapsed, el => el.mt(4).w(RAIL_CELL).justify_center().rounded(6).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer"))
-        .cursor_pointer().hover(s => s.bg(t.hover))
+        .rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
         .on_hover((over, cx) => {
           if (over) this.hoveredMachine = m;
           else if (this.hoveredMachine === m) this.hoveredMachine = undefined;
@@ -480,7 +491,8 @@ export class SpaceList {
           .on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "machine-add", kind: "dialog", width: 560 }); }).child("⚠")))
         .when(!collapsed, el => el.child(icon))
         .when(collapsed, el => el.child(div().relative().flex_none().child(icon).when(Boolean(m), el => el.child(badge))))
-        .when(!collapsed, el => el.child(div().flex_1().truncate().child(m ?? "This computer"))
+        .when(!collapsed, el => el.child(div().flex_1().truncate().text_size(12).font_semibold()
+          .text_color(folded ? t.muted : t.foreground).child(m ?? "This computer"))
           .when(!connected && !rebuilt && !login, el => el.child(div().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " "))))
           .when(rebuilt, el => el.child(h_flex().flex_none().gap(3).items_center()
             .child(div().max_w(140).truncate().child(repair?.error || "rebuilt ·"))
@@ -541,33 +553,36 @@ export class SpaceList {
       .gap(5)
       .justify_end()
       .items_center()
-      .text_size(11.5)
-      .text_color(t.dim)
+      .text_size(10.5)
+      .text_color(t.dim).opacity(0.85)
       .when(Boolean(where), (el) => el.child(div().min_w(0).max_w(110).truncate().tooltip(where).child(where)))
       .when(g.ahead > 0, (el) => el.child(div().flex_none().child(`\u2191${g.ahead}`)))
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree }, t, fill, fromIndex, sp) {
+  row({ w, i, g, tree }, t, fill, fromIndex, sp, agentsHidden) {
     const on = w.active;
+    const height = tree ? 24 : 26;
+    const hovered = this.hoveredSpace === w.id;
     const emoji = EMOJI.exec(w.name)?.[0];
     const letters = lettersOn();
-    return v_flex()
-      .relative()
-      .id(`space-${w.id}`)
-      .px(8)
-      .h(tree ? 28 : 30)
+    return v_flex().id(`space-${w.id}`).relative()
+      .pl(5.5).pr(8)
+      .h(height)
       .flex_none()
       .justify_center()
-      .rounded(7)
-      .when(on, (el) => el.bg(t.selected))
-      .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+      .child(spaceBackground(div().absolute().left(22).right(0).top(1).bottom(1).rounded(6), t, w, fill))
       .when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5))
       .when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent)
           .when(fromIndex < i, line => line.bottom(0))
           .when(fromIndex > i, line => line.top(0)),
       ))
+      .on_hover((over, cx) => {
+        if (over) this.hoveredSpace = w.id;
+        else if (this.hoveredSpace === w.id) this.hoveredSpace = undefined;
+        cx.notify();
+      })
       .on_mouse_down("left", () => {
         this.pressed = w.id;
         this.over = w.id;
@@ -595,29 +610,32 @@ export class SpaceList {
       .on_mouse_down("right", () => this.menu(w))
       .child(
         h_flex()
-          .gap(9)
+          .gap(4.5)
           .items_center()
-          .when(Boolean(tree), el => el.pl(22).child(svg("mods/workspace-chrome/branch.svg").size(13).flex_none().text_color(t.dim)))
+          .child(h_flex().w(18).flex_none().justify_center().text_color(t.dim)
+            .child(agentsHidden || hovered ? spaceEye(t, w, agentsHidden)
+              : div().w(1).h(height).bg(t.dim).opacity(0.16)))
+          .when(Boolean(tree), el => el.child(svg("mods/workspace-chrome/branch.svg").ml(22).size(13).flex_none().text_color(t.dim)))
           .when(!tree && letters, el => el.child(letterMark(w.name, fill, 18, 10.5)))
-          .when(!tree && !letters, el => el.child(h_flex().w(15).flex_none().items_center().justify_center()
-            .child(emoji ? div().text_size(13).child(emoji) : div().size(9).rounded(3).bg(fill))))
-          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_color(on ? t.foreground : t.muted).child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+          .when(!tree && !letters, el => el.child(emoji
+            ? div().flex_none().text_size(13).child(emoji)
+            : div().flex_none().size(8).mr(1.5).rounded(2.5).bg(fill).opacity(on || hovered ? 1 : 0.8)))
+          .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(12.5)
+            .font_bold().text_color(on || hovered ? t.foreground : t.muted)
+            .child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
 
   compact({ w }, t, fill) {
     const emoji = EMOJI.exec(w.name)?.[0];
-    return railCell(h_flex()
-      .id(`space-${w.id}`)
+    return railCell(spaceBackground(h_flex().id(`space-${w.id}`), t, w, fill)
       .relative()
       .w(RAIL_CELL)
       .h(26)
       .rounded(6)
       .justify_center()
       .items_center()
-      .when(w.active, (el) => el.bg(t.selected))
-      .when(!w.active, (el) => el.hover((s) => s.bg(t.hover)))
       .on_click(() => run("space.select", { id: w.id }))
       .on_mouse_down("right", () => this.menu(w))
       .tooltip(w.name)

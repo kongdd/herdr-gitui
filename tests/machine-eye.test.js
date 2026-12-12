@@ -4,7 +4,7 @@ import { test } from 'node:test';
 
 const settings = new Map();
 const agents = ['t1', 'mac/t1', 'mac/t2'].map(address => ({
-  address, status: 'working', pinned: address === 'mac/t1', title: address,
+  address, space: address === 'mac/t1' ? 's1' : 's2', status: 'working', pinned: address === 'mac/t1', title: address,
 }));
 let order;
 globalThis.host = {
@@ -22,7 +22,7 @@ globalThis.element = () => new Proxy({}, {
     return (value, fn) => {
       if (key === 'when' && value) fn(el);
       if (key === 'id') controls.set(value, target);
-      target[key] = value;
+      target[key] = key === 'on_mouse_down' ? fn : value;
       return el;
     };
   },
@@ -61,7 +61,43 @@ test('the Spaces button ignores hidden machines, whether expanded or folded', t 
   assert.deepEqual(spaces.folded, new Set(['p520']));
 });
 
-test('machine eyes appear on hover and filter counts, pins, helpers and rail independently', () => {
+test('space eye hides only its agents, including pins and helpers, until reopened', t => {
+  settings.clear();
+  agents.push({ address: 'mac/t3', space: 's1', status: 'blocked', title: 'helper' });
+  t.after(() => { settings.clear(); agents.pop(); });
+  const spaces = new SpaceList({}, false);
+  const space = { id: 's1', name: 'GitUI.rs', machine: 'mac' };
+  spaces.shown.add(space.id);
+  const list = new AgentList({}, false);
+  const theme = { chrome: '#ffffff' };
+  const draw = () => {
+    controls.clear();
+    spaces.grouped(theme, false, [space], [], {});
+    return controls.get('space-eye-s1');
+  };
+  let stopped = false;
+  const cx = { notify() {}, stop_propagation() { stopped = true; } };
+  assert.equal(draw(), undefined);
+  controls.get('space-s1').on_hover(true, cx);
+  const eye = draw();
+  assert.equal(eye.tooltip, 'Hide agents in GitUI.rs');
+  eye.on_mouse_down({}, cx);
+  assert.ok(stopped);
+  eye.on_click({}, cx);
+  controls.get('space-s1').on_hover(false, cx);
+  const closed = draw();
+  assert.equal(closed.tooltip, 'Show agents in GitUI.rs');
+  assert.equal(list.render(theme, false).list.length, 2);
+  assert.deepEqual([...list.rowAddresses.values()], ['t1', 'mac/t2']);
+  assert.equal(list.render(theme, true).rows.length, 2);
+  assert.deepEqual(order, ['t1', 'mac/t2']);
+  closed.on_click({}, cx);
+  assert.equal(draw(), undefined);
+  assert.equal(list.render(theme, false).list.length, 4);
+});
+
+test('machine eyes appear on hover and filter counts, pins, helpers and rail independently', t => {
+  t.after(() => settings.clear());
   const spaces = new SpaceList({}, false);
   spaces.machines = [{ name: 'mac', state: 'connected' }];
   const list = new AgentList({}, false);

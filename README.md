@@ -30,7 +30,7 @@ Explorer 打开当前目录（macOS 未安装时改用 Finder，Windows 用文�
 
 ## Agents 任务摘要
 
-点击 Spaces 机器行右侧的眼睛，可隐藏或恢复该机器的 Agents 和计数，不影响连接或展开状态。睁眼仅悬停时显示，闭眼常显。
+点击机器行右侧或 Space 色块左侧的眼睛，可隐藏或恢复对应的 Agents 和计数。睁眼仅悬停时显示，闭眼常显。机器和 Space 的设置互不覆盖。
 
 侧栏隐藏重复的 `pi` 和终端地址。同一 Space 的同名任务按窗格顺序编号，不随状态排序变化。鼠标悬停在 Agent 或子 Agent 上按 **⌘V** 复制完整地址（如 `mac/t2j`），不切换焦点。移开后仍为粘贴。
 
@@ -38,7 +38,10 @@ Pi 收到输入时立即更新侧栏摘要，排队消息也不必等待处理�
 
 ```sh
 mkdir -p ~/.pi/agent/extensions
-ln -s "$PWD/pi/herdr-task.js" ~/.pi/agent/extensions/herdr-task.js
+# 旧版 .js 入口可能在 /reload 后沿用缓存，仅移除本项目的旧链接。
+old="$HOME/.pi/agent/extensions/herdr-task.js"
+if [ "$(readlink "$old")" = "$PWD/pi/herdr-task.js" ]; then unlink "$old"; fi
+ln -s "$PWD/pi/herdr-task.ts" ~/.pi/agent/extensions/herdr-task.ts
 ```
 
 扩展只在 Herdr 内的交互式 Pi 生效。摘要写入 `gitui.task` 终端标签，连接该核心的客户端均可见，正常退出时清除。

@@ -13,3 +13,11 @@ export function mix(background, foreground, weight) {
     return Math.round(base + (ink - base) * weight).toString(16).padStart(2, "0");
   }).join("");
 }
+
+export function sidebarRow(row, t, selected, color, { card = true } = {}) {
+  const light = inkOn(t.chrome) === "#000000";
+  const tint = !light && color ? mix(t.foreground, color, 0.18) : t.foreground;
+  if (selected) return row.bg(light ? "#d6e8ff" : tint + "2a");
+  return row.when(card, el => el.bg(light ? "#ffffff" : tint + "12"))
+    .hover(s => s.bg(light ? "#e9eff6" : tint + "1c"));
+}
