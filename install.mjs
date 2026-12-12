@@ -60,7 +60,7 @@ function keys() {
   section['ctrl-v'] = action;
   global['ctrl-v'] = defaults.global['ctrl-v'];
   delete terminal['ctrl-v'];
-  if (terminal['cmd-alt-v'] === 'k-attach.pi-image') terminal['cmd-alt-v'] = defaults.terminal['cmd-alt-v'];
+  if (['k-attach.pi-image', 'pi-clipboard.pi-image'].includes(terminal['cmd-alt-v'])) delete terminal['cmd-alt-v'];
   install(file, src, equal(keys, defaults) ? undefined : keys);
 }
 

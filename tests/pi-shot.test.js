@@ -17,7 +17,7 @@ registerHooks({ resolve(name, ctx, next) {
 } });
 
 const calls = [];
-let terminal, machine, command;
+let terminal, machine, command, result;
 globalThis.host = {
   agents: () => [{ app: 'pi', address: 'mac/t1' }, { app: 'codex', address: 'mac/t2' }],
   checking: () => false, appHome: () => '/home/test', focused: () => ({ terminal }),
@@ -26,20 +26,30 @@ globalThis.host = {
   exec: async (_, args) => {
     assert.equal(args[0], '/home/test/mods/pi-clipboard/pi-shot.sh');
     calls.push(args.slice(1));
-    return { code: 0 };
+    return result;
   },
   run: action => calls.push(action), notify: e => calls.push(e.body),
 };
 const { default: Clipboard } = await import(join(mod, 'main.js'));
 
-async function paste(address, key = 'paste-image') {
+async function paste(address, text, error) {
   terminal = address;
-  command = key;
-  const cx = { spawn: fn => fn(cx) };
+  command = 'paste-image';
+  result = error ? { code: 1, stderr: error } : { code: 0 };
+  const cx = { spawn: fn => fn(cx), read_from_clipboard: () => text };
   new Clipboard().init(null, cx);
   await new Promise(resolve => setImmediate(resolve));
   return calls.splice(0);
 }
+
+test('remote Ctrl+V falls back to text only when the clipboard has no image', async () => {
+  machine = { name: 'mac', target: 'work-mac' };
+  const capture = ['mac/t1', 'work-mac', 'default'];
+  const noImage = 'clipboard-image: clipboard does not contain an image: unavailable\n';
+  assert.deepEqual(await paste('mac/t1', '中文\ntext', noImage), [capture, 'terminal.paste']);
+  assert.deepEqual(await paste('mac/t1', '', noImage), [capture]);
+  assert.deepEqual(await paste('mac/t1', 'text', 'SSH failed'), [capture, 'SSH failed']);
+});
 
 test('Ctrl+V keeps native paste and reports elapsed time only after successful remote saves', async t => {
   let now = 0;
@@ -47,7 +57,7 @@ test('Ctrl+V keeps native paste and reports elapsed time only after successful r
   machine = { name: 'mac', target: 'work-mac', session: 'test-core' };
   for (const id of ['t1', 'other/t1', 'mac/t2']) assert.deepEqual(await paste(id), ['terminal.paste_image']);
   assert.deepEqual(await paste(null), []);
-  assert.deepEqual(await paste('mac/t1'), [['mac/t1', 'work-mac', 'test-core'], 'saving used 0.23s']);
+  assert.deepEqual(await paste('mac/t1', 'also text'), [['mac/t1', 'work-mac', 'test-core'], 'saving used 0.23s']);
   machine.via = true;
   assert.deepEqual(await paste('mac/t1'), [['mac/t1', '', 'test-core'], 'saving used 0.23s']);
   machine.session = 'bad;session';

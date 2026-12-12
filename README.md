@@ -26,7 +26,7 @@
 
 ## 远端 Pi 贴图
 
-在远端 Pi 按 **Ctrl+V**，本机剪贴板图片进入待发送区，不自动发送。Herdr 在传输成功后显示抓图和传输总耗时（如 `saving used 0.23s`）。本地 Pi 和其他终端沿用原生粘贴。远端需启用含 `herdr-inbox.ts` 的 `pi-kongdd`，旧会话执行一次 `/reload`。
+远端 Pi 按 **Ctrl+V** 优先贴图，无图才粘贴文本。图片进入待发送区，不自动发送。Herdr 在传输成功后显示抓图和传输总耗时（如 `saving used 0.23s`）。本地 Pi 和其他终端沿用原生粘贴。远端需启用含 `herdr-inbox.ts` 的 `pi-kongdd`，旧会话执行一次 `/reload`。
 
 `pi-shot.sh` 与本机 `pi-kongdd` 共用 `PATH` 中的 `clipboard-image`（[system-utils.rs](https://github.com/kongdd/system-utils.rs)），无需在远端安装该命令。图片通过 SSH 传输（空闲复用 30 分钟），非直连使用 `hc put`。
 

@@ -23,11 +23,13 @@ test('install twice: preserve other extensions, layouts and keybindings', t => {
   writeFileSync(keys, JSON.stringify({ terminal: { 'ctrl-v': 'custom.command' } }));
   assert.throws(run, /Ctrl\+V/);
   assert.equal(json(settings).packages.length, 2);
-  writeFileSync(keys, JSON.stringify({ terminal: { 'ctrl-v': 'terminal.paste_image', 'cmd-v': 'terminal.paste' } }));
+  writeFileSync(keys, JSON.stringify({ terminal: {
+    'ctrl-v': 'terminal.paste_image', 'cmd-v': 'terminal.paste', 'cmd-alt-v': 'pi-clipboard.pi-image',
+  } }));
   run(); run();
   assert.deepEqual(readdirSync(pi), ['settings.json']);
   assert.deepEqual(json(settings), { packages: ['npm:other', './apps/pi-kongdd'] });
-  assert.equal(json(keys).terminal['cmd-v'], 'terminal.paste');
+  assert.deepEqual(json(keys).terminal, { 'cmd-v': 'terminal.paste' });
   assert.equal(json(keys)['layout:main-gitui']['ctrl-v'], 'pi-clipboard.paste-image');
   assert.equal(json(keys)['layout:custom'], undefined);
   assert.deepEqual(json(layout), { id: 'tabs', type: 'block', content: { mod: 'sheet-tabs' } });
