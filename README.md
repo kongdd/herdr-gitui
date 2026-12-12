@@ -24,7 +24,18 @@
 
 右上角的 Explorer 按钮打开当前目录，未安装时改用 Finder。远端会话仅启动应用，不传入远端路径。
 
-鼠标悬停在 Agent 或子 Agent 上按 **⌘V** 复制完整地址（如 `mac/t2j`），不切换焦点。移开后仍为粘贴。
+## Agents 任务摘要
+
+侧栏隐藏重复的 `pi` 和终端地址。同一 Space 的同名任务按窗格顺序编号，不随状态排序变化。鼠标悬停在 Agent 或子 Agent 上按 **⌘V** 复制完整地址（如 `mac/t2j`），不切换焦点。移开后仍为粘贴。
+
+Pi 收到输入时立即更新侧栏摘要，排队消息也不必等待处理。显示最新一条用户文字消息的首行（最多 48 个字符），没有文字时显示会话名。在运行 Pi 的机器上手动安装扩展，已有会话执行 `/reload`：
+
+```sh
+mkdir -p ~/.pi/agent/extensions
+ln -s "$PWD/pi/herdr-task.js" ~/.pi/agent/extensions/herdr-task.js
+```
+
+扩展只在 Herdr 内的交互式 Pi 生效。摘要写入 `gitui.task` 终端标签，连接该核心的客户端均可见，正常退出时清除。
 
 ## 远端 Pi 贴图
 

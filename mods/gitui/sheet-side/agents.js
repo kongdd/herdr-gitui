@@ -17,7 +17,15 @@ const taskTitle = s => (s ?? "").replace(/^π\s*[-–—]\s*/i, "").trim();
 const appName = a => a.app || a.report?.app || a.program?.name || "";
 const showApp = (app, title) => app && app.toLowerCase() !== "pi" && app.toLowerCase() !== title.toLowerCase();
 
-function labelsFor(list) {
+function piTask(a, terminal) {
+  const report = terminal?.report;
+  if ((a.app || a.program?.key) !== "pi" && report?.app !== "pi") return "";
+  const name = /^(working|done)$/.test(report?.state) && report.message !== "Compacting context" && report.message;
+  return terminal?.labels?.["gitui.task"] || name || clean(a.title).match(/^π - (.+) - .+$/)?.[1];
+}
+
+function labelsFor(list, all) {
+  const terminalsByAddress = new Map(all.map(k => [k.address, k]));
   const leads = new Map();
   for (const pane of panes()) {
     if (!pane.terminal) continue;
@@ -37,7 +45,7 @@ function labelsFor(list) {
     const live = clean(lead?.title);
     const path = /^[~/]|^[A-Za-z]:\\/.test((lead?.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
     const telling = live && live !== (lead?.terminal ?? lead?.address) && live !== program && !path && !live.includes("@") && live.toLowerCase() !== lead?.program?.key;
-    const task = a.pane_name;
+    const task = piTask(a, terminalsByAddress.get(a.address)) || a.pane_name;
     const fallback = tab ? ((tab.name === program || !tab.named || many) && telling ? live : tab.name) : a.title || a.program?.name;
     const app = appName(a);
     const label = task || (fallback === a.address ? app : taskTitle(fallback));
@@ -321,7 +329,7 @@ export class AgentList {
       agent: a, state: status(a), theme: agentTheme(t, colors[a.space], letters),
     }));
     // Number duplicates in pane order, before status and pins reorder the rows.
-    const titles = labelsFor(top.map(({ agent }) => agent));
+    const titles = labelsFor(top.map(({ agent }) => agent), all);
     const byPriority = !groupedBySpace();
     if (byPriority) top.sort((a, b) => urgency(b.state) - urgency(a.state)
       || this.changed[b.agent.address].at - this.changed[a.agent.address].at
