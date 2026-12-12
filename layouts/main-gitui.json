@@ -205,6 +205,7 @@
   },
   "preview": "mods/sheet-tabs/preview.svg",
   "titlebar": "none",
+  "terminal_menu": "gitui",
   "traffic_lights": [
     12,
     16

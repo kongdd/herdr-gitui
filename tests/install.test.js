@@ -22,6 +22,8 @@ test('install twice: preserve other extensions, layouts and keybindings', t => {
   const run = () => execFileSync(process.execPath, [join(root, 'install.mjs')], { env, stdio: 'pipe' });
   writeFileSync(keys, JSON.stringify({ terminal: { 'ctrl-v': 'custom.command' } }));
   assert.throws(run, /Ctrl\+V/);
+  writeFileSync(keys, JSON.stringify({ terminal: { 'cmd-v': 'custom.command' } }));
+  assert.throws(run, /Cmd\+V/);
   assert.equal(json(settings).packages.length, 2);
   writeFileSync(keys, JSON.stringify({ terminal: {
     'ctrl-v': 'terminal.paste_image', 'cmd-v': 'terminal.paste', 'cmd-alt-v': 'pi-clipboard.pi-image',
@@ -29,7 +31,9 @@ test('install twice: preserve other extensions, layouts and keybindings', t => {
   run(); run();
   assert.deepEqual(readdirSync(pi), ['settings.json']);
   assert.deepEqual(json(settings), { packages: ['npm:other', './apps/pi-kongdd'] });
-  assert.deepEqual(json(keys).terminal, { 'cmd-v': 'terminal.paste' });
+  assert.deepEqual(json(keys).terminal, {});
+  assert.equal(json(keys).global['cmd-v'], 'terminal.paste');
+  assert.equal(json(keys)['layout:main-gitui']['cmd-v'], 'gitui.paste');
   assert.equal(json(keys)['layout:main-gitui']['ctrl-v'], 'pi-clipboard.paste-image');
   assert.equal(json(keys)['layout:custom'], undefined);
   assert.deepEqual(json(layout), { id: 'tabs', type: 'block', content: { mod: 'sheet-tabs' } });

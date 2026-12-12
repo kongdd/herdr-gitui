@@ -1,6 +1,6 @@
 import { svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { layout, openOverlay, panes, run, setShared, shared, terminals } from "herdr";
+import { checking, focused, layout, nextCommand, openOverlay, panes, run, setShared, shared, terminals } from "herdr";
 
 // Only hide Spaces when it shares a vertical split with Agents.
 function spacesPanel(node) {
@@ -38,6 +38,24 @@ export function agentControls(t) {
     controls.push(button("zoom", label, icon, 16, () => run("layout.toggle", { id: spaces.id })));
   }
   return h_flex().items_center().children(controls);
+}
+
+// Commands reach shown copies only. Tabs takes over when the sidebar is hidden.
+function showsAgents(node) {
+  return !node.hidden && (node.id === "agents" || node.children?.some(showsAgents));
+}
+
+export function watchPaste(cx, list) {
+  if (checking()) return;
+  cx.spawn(async cx => {
+    for (;;) {
+      if (await nextCommand() !== "paste") continue;
+      if (!list && showsAgents(layout())) continue;
+      const address = list?.rowAddresses?.get(list.hovered);
+      if (address) cx.write_to_clipboard(address);
+      else if (focused()?.terminal) run("terminal.paste");
+    }
+  });
 }
 
 // Capture the clicked row, not the focused terminal. Remote addresses include the machine.

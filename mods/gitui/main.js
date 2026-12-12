@@ -1,9 +1,10 @@
 import { View } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, exec, focused, hc, notify, panes, props, spaces, theme } from "herdr";
-import { closeAgent, closeSubagents } from "./address.js";
+import { closeAgent, closeSubagents, watchPaste } from "./address.js";
 import { location, openProject } from "./repository.js";
 import Tabs from "./tabs.js";
+import Menu from "./menu.js";
 import SheetSide from "./sheet-side/main.js";
 
 function agentMenu(t, options) {
@@ -28,7 +29,10 @@ export default class GitUI extends View {
   init(_, cx) {
     const options = props();
     if (options?.part === "tabs") this.child = cx.new(Tabs, options);
-    else if (options?.sidebar === "sheet-side") this.child = cx.new(SheetSide, options);
+    else if (options?.target && (options.tab === "tab" || options.tab === "pane")) this.child = cx.new(Menu, options);
+    // Read live focus in the root render; retained child views can keep stale agent selection.
+    else if (options?.sidebar === "sheet-side") this.side = new SheetSide(options, cx);
+    if (options?.part === "tabs" || this.side?.agents) watchPaste(cx, this.side?.agents);
   }
 
   open(launcher, cx) {
@@ -50,6 +54,7 @@ export default class GitUI extends View {
 
   render() {
     if (this.child) return this.child;
+    if (this.side) return this.side.render();
     const t = theme();
     const options = props();
     if (options?.hcAddress) return agentMenu(t, options);

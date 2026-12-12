@@ -2,21 +2,26 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-let popup, terminals, panes;
+let popup, terminals, panes, command, hidden;
 const calls = [];
 globalThis.host = {
   openOverlay: options => { popup = options; },
+  checking: () => false, focused: () => ({ terminal: 't1' }),
+  layout: () => ({ hidden, children: [{ id: 'agents' }] }),
+  nextCommand: () => { const key = command; command = null; return key || new Promise(() => {}); },
   props: () => popup.props, theme: () => ({}), closeOverlay() {},
-  terminals: () => terminals, panes: () => panes,
+  terminals: () => terminals, panes: () => panes, keys: () => [], window: () => ({}),
   run: (...args) => calls.push(args),
 };
 const mocks = {
   herdr: `export const { openOverlay, props, theme, closeOverlay, terminals, panes, run,
-    exec, focused, hc, notify, spaces, layout, setShared, shared } = globalThis.host`,
+    checking, nextCommand, exec, focused, hc, notify, spaces, layout, setShared, shared, keys, window } = globalThis.host`,
   'gpui-kit': 'export class View {} export const div = globalThis.element, image = div, svg = div;',
   'gpui-base': 'export const h_flex = globalThis.element, v_flex = h_flex;',
   './tabs.js': 'export default class Tabs {}',
-  './sheet-side/main.js': 'export default class {}',
+  './sheet-side/main.js': `export default class {
+    render() { return globalThis.host.panes().find(p => p.focused)?.terminal; }
+  } export const formatShortcut = () => "";`,
 };
 registerHooks({ resolve(name, ctx, next) {
   if (!Object.hasOwn(mocks, name)) return next(name, ctx);
@@ -30,8 +35,82 @@ globalThis.element = () => new Proxy({}, {
     return value => { target[key] = value; return el; };
   },
 });
-const { openAddressMenu } = await import('../mods/gitui/address.js');
+const { openAddressMenu, watchPaste } = await import('../mods/gitui/address.js');
 const { default: GitUI } = await import('../mods/gitui/main.js');
+const { openTabMenu } = await import('../mods/gitui/menu.js');
+
+test('Agents reads live focus on each root render without a hover or timer', () => {
+  popup = { props: { part: 'agents', sidebar: 'sheet-side' } };
+  const view = new GitUI();
+  view.init({}, {});
+  panes = [{ terminal: 't1', focused: true }];
+  assert.equal(view.render(), 't1');
+  panes = [{ terminal: 'mac/t2', focused: true }];
+  assert.equal(view.render(), 'mac/t2');
+});
+
+test('Cmd+V copies the hovered address, otherwise pastes once even with the sidebar hidden', async () => {
+  const cx = { spawn: fn => fn(cx), write_to_clipboard: text => calls.push(['copy', text]) };
+  async function dispatch(list) {
+    command = 'paste';
+    watchPaste(cx, list);
+    await new Promise(resolve => setImmediate(resolve));
+    return calls.splice(0);
+  }
+  const list = { hovered: 'helper-t1-mac/t2', rowAddresses: new Map([['helper-t1-mac/t2', 'mac/t2']]) };
+  assert.deepEqual(await dispatch(list), [['copy', 'mac/t2']]);
+  list.rowAddresses.clear();
+  assert.deepEqual(await dispatch(list), [['terminal.paste']]);
+  assert.deepEqual(await dispatch(), []);
+  hidden = true;
+  assert.deepEqual(await dispatch(), [['terminal.paste']]);
+  hidden = false;
+});
+
+function contextMenu() {
+  const view = new GitUI();
+  view.init({}, { new(View, options) {
+    const menu = new View();
+    menu.init(options, { focus_handle: () => ({ focus() {} }) });
+    return menu;
+  } });
+  return view.render().render().row;
+}
+
+test('Tab copies its own terminal, preferring its focused split; mod-only tabs keep Rename first', () => {
+  panes = [
+    { tab: 'other', terminal: 't1', focused: true },
+    { tab: 'a', terminal: 'mac/t2', program: { agent: true } },
+    { tab: 'a', terminal: 'mac/t3', focused: true },
+    { tab: 'b', terminal: null },
+  ];
+  openTabMenu('a', 'space');
+  const copied = [];
+  contextMenu().children[0].row.child.row.on_click({}, { write_to_clipboard: s => copied.push(s) });
+  assert.deepEqual(copied, ['mac/t3']);
+  openTabMenu('b', 'space');
+  calls.length = 0;
+  contextMenu().on_key_down({ key: 'enter' }, {});
+  assert.deepEqual(calls, [['tab.rename', { id: 'b' }]]);
+});
+
+test('Pane copies the clicked remote address and keeps split and close actions', () => {
+  panes = [{ pane: 'p1', terminal: 't1', focused: true }, { pane: 'p2', terminal: 'mac/t2' }];
+  terminals = [{ address: 'mac/t2' }];
+  popup = { props: { tab: 'pane', target: { pane: 'p2', terminal: 'mac/t2' } } };
+  const menu = contextMenu();
+  const copied = [];
+  menu.on_key_down({ key: 'enter' }, { write_to_clipboard: s => copied.push(s) });
+  assert.deepEqual(copied, ['mac/t2']);
+  calls.length = 0;
+  menu.children[2].row.child.row.on_click();
+  menu.children.at(-1).row.child.row.on_click();
+  assert.deepEqual(calls, [
+    ['pane.split', { direction: 'right', pane: 'p2' }],
+    ['pane.close', { pane: 'p2' }],
+  ]);
+});
+
 function menu(address) {
   openAddressMenu(address);
   assert.equal(popup.height, 72);

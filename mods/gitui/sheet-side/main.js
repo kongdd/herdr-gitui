@@ -1,11 +1,12 @@
 import { agentControls } from "../address.js";
-import { View, div, image } from "gpui-kit";
+import { inkOn } from "../colors.js";
+import { div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, checking, keys, layout, props, run, theme, window } from "herdr";
+import { agents, checking, keys, layout, run, theme, window } from "herdr";
 import { AgentList, groupedBySpace } from "./agents.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, sidebarButton, togglePosition, toggleSidebar } from "./sidebar.js";
 
-function formatShortcut(keys, mac) {
+export function formatShortcut(keys, mac) {
   const labels = mac
     ? { control: "⌃", alt: "⌥", shift: "⇧", platform: "⌘", function: "Fn" }
     : { control: "Ctrl", alt: "Alt", shift: "⇧", platform: "Super", function: "Fn" };
@@ -52,9 +53,9 @@ function formatShortcut(keys, mac) {
   }).join(", ");
 }
 
-export default class SheetSide extends View {
-  init(_, cx) {
-    if (props()?.part === "agents") this.agents = new AgentList(cx, !checking());
+export default class SheetSide {
+  constructor(options, cx) {
+    if (options.part === "agents") this.agents = new AgentList(cx, !checking());
   }
 
   search(t, mac, width) {
@@ -88,8 +89,7 @@ export default class SheetSide extends View {
 
   agentList(t, narrow) {
     return v_flex().size_full().min_h(0).text_size(13)
-      // The nested Agents view can keep its previous rail mode after a sidebar resize.
-      .on_size_change((_size, cx) => cx.notify())
+      .when(inkOn(t.chrome) === "#000000", el => el.bg("#ffffff"))
       .when(!narrow, el => el.child(h_flex().h(30).flex_none().px(8).mx(8).mt(6).items_center().justify_between()
         .text_size(11.5).font_medium().text_color(t.dim).child(this.agentsTitle(t)).child(agentControls(t))))
       .when(!narrow && agents().length === 0, el => el.child(div().px(16).text_size(12).line_height("18px").text_color(t.dim)

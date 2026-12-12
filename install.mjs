@@ -57,6 +57,16 @@ function keys() {
     if (key && !['terminal.paste_image', 'k-attach.paste-image', action].includes(key))
       throw Error(`Ctrl+V 已绑定 ${key}，未覆盖`);
   }
+  const paste = defaults[`layout:${layout}`]['cmd-v'];
+  for (const binding of [global, terminal, section]) {
+    const key = binding['cmd-v'];
+    if (key && key !== 'terminal.paste' && key !== paste)
+      throw Error(`Cmd+V 已绑定 ${key}，未覆盖`);
+  }
+  // Terminal bindings take precedence over layout bindings.
+  global['cmd-v'] = 'terminal.paste';
+  section['cmd-v'] = paste;
+  delete terminal['cmd-v'];
   section['ctrl-v'] = action;
   global['ctrl-v'] = defaults.global['ctrl-v'];
   delete terminal['ctrl-v'];
