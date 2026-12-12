@@ -259,8 +259,9 @@
               },
               "min": 90,
               "content": {
-                "mod": "sheet-side",
+                "mod": "gitui",
                 "props": {
+                  "sidebar": "sheet-side",
                   "part": "spaces"
                 }
               }

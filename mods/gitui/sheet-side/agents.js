@@ -1,3 +1,4 @@
+import { hiddenMachines, machineOf } from "./machines.js";
 import { addressMenu } from "../address.js";
 import { inkOn, mix } from "../colors.js";
 import { div, svg } from "gpui-kit";
@@ -233,7 +234,7 @@ export class AgentList {
       cx.notify();
     };
     const duration = age(now - this.changed[a.address].at);
-    const machine = a.address.includes("/") ? a.address.split("/")[0] : null;
+    const machine = machineOf(a.address);
     const full = byPriority || a.pinned;
     const title = full ? a.space_name || label : detail ?? (app || label);
     const badge = [showApp(app, title) && app, number].filter(Boolean).join(" ");
@@ -289,11 +290,21 @@ export class AgentList {
         .when(status !== "idle", el => el.child(div().flex_1()).child(mark(t, status, byPriority))));
   }
 
-  rows(t, rail) {
+  render(t, rail) {
+    const now = Date.now();
+    const all = agents();
+    this.track(all, now);
+    const hidden = hiddenMachines();
+    const visible = a => !hidden.has(machineOf(a.address));
+    const list = all.filter(visible);
+    return { list, empty: !all.length, rows: this.rows(t, rail, list, visible, now) };
+  }
+
+  rows(t, rail, shownAgents, visible, now) {
     this.rowAddresses = new Map();
     const all = terminals();
     if (this.persist) this.restorePins(all);
-    const list = agents().map(agent => {
+    const list = shownAgents.map(agent => {
       const request = this.pendingPins.get(agent.address);
       if (!request?.visible) return agent;
       if (request.accepted && agent.pinned === request.pinned) {
@@ -305,7 +316,7 @@ export class AgentList {
     const listed = new Map(list.map(a => [a.address, a.status]));
     const families = new Map();
     for (const k of all) {
-      if (!k.parent || k.state !== "live") continue;
+      if (!k.parent || k.state !== "live" || !visible(k)) continue;
       if (!families.has(k.parent)) families.set(k.parent, []);
       families.get(k.parent).push(k);
     }
@@ -321,8 +332,6 @@ export class AgentList {
     const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
     const status = a => [a.status, ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
-    const now = Date.now();
-    this.track(list, now);
     const colors = shared("space.colors") ?? {};
     const letters = layoutOptions().space_marks === "letter";
     const top = list.filter(a => rail || a.pinned || !nested.has(a.address)).map(a => ({
