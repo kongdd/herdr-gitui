@@ -1,5 +1,5 @@
 import { View, div } from "gpui-kit";
-import { agents, checking, exec, focused, hc, home, nextCommand, notify, run } from "herdr";
+import { agents, checking, exec, focused, hc, appHome, nextCommand, notify, run } from "herdr";
 
 function remotePi(address) {
   return address?.includes("/") && agents().some(a => a.address === address && a.app === "pi");
@@ -17,9 +17,12 @@ async function sendImage(address) {
   const host = entry.via ? "" : entry.target || "";
   const session = entry.session || "default";
   if (!/^[\w-]+$/.test(session)) throw Error("Invalid core session");
-  const script = `${home()}/.config/herdr/gitui/herdr/pi-shot.sh`;
+  const script = `${appHome()}/mods/pi-clipboard/pi-shot.sh`;
+  const started = Date.now();
   const result = await exec("sh", [script, address, host, session], { timeout: 60000 });
   if (result.code !== 0) throw Error(result.stderr.trim() || "Image transfer failed");
+  const seconds = ((Date.now() - started) / 1000).toFixed(2);
+  notify({ title: "Pi image", body: `saving used ${seconds}s`, timeout: 2000 });
 }
 
 export default class PiClipboard extends View {

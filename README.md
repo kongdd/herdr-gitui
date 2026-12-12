@@ -1,17 +1,33 @@
-# Herdr 贴图
+# Herdr GitUI
 
-本机启动 Herdr，双击 `install.command`，或执行：
+启动 Herdr 后，双击 `install.command` 或在仓库根目录执行：
 
 ```sh
-~/.config/herdr/gitui/install.command
+./install.command
 ```
 
-只安装当前 Herdr 布局，不修改 Pi 配置，不向远端安装文件。需要 macOS、Node.js 22.18+、Herdr 和 hc。Apple Silicon 自带抓图工具，Intel 首次安装需要 Cargo。
+需要 macOS、Herdr App、hc、GitUI 和 Node.js 22.18+。安装后请保留本目录。
 
-在远端 Pi 中按 **Ctrl+V**，本机截图会进入待发送区，不自动发送。远端需启用带 `herdr-inbox.ts` 的 `pi-kongdd`，旧会话执行一次 `/reload`。本地 Pi 和其他终端沿用原生粘贴。
+## 集中配置
 
-- `herdr/main.js`：快捷键和目标选择。
-- `herdr/pi-shot.sh`：调用 `bin/clipboard-image` 抓图，用 SSH 传输（空闲复用 10 分钟），非直连使用 `hc put`。
-- `clipboard-image/`：Rust 源码。图片接收、预览和附件管理由 `pi-kongdd` 提供。
+| 仓库路径 | 内容 |
+| --- | --- |
+| `layouts/main-gitui.json` | 唯一布局 `main-gitui` |
+| `mods/gitui/` | Changes 打开 GitUI、Agents 复制地址 |
+| `mods/gitui/tabs.js` | 标签栏及 Explorer、GitUI、VS Code、Zed 入口 |
+| `mods/pi-clipboard/` | 远端 Pi 贴图 |
+| `{keys,settings}.json` | Herdr 快捷键和偏好 |
 
-验证：`npm test`、`cargo test --locked --manifest-path clipboard-image/Cargo.toml`。
+直接修改仓库根目录下的配置文件。安装器将布局和插件软链接到 `~/.config/herdr-app/`（可用 `HERDR_APP_HOME` 指定）。GitUI 自行管理偏好设置。已有不同的偏好设置会保留；不同的快捷键仅合并贴图绑定，遇到 Ctrl+V 冲突则停止。原文件备份在 Herdr 配置目录的 `backups/herdr-gitui-*/`。不管理会话、窗口状态或 Pi 配置。
+
+安装时只启用 `main-gitui`，不改写其他布局。若 Herdr 仍缓存旧插件，切到 `main` 再切回即可。
+
+右上角的 Explorer 按钮打开当前目录，未安装时改用 Finder。远端会话仅启动应用，不传入远端路径。
+
+## 远端 Pi 贴图
+
+在远端 Pi 按 **Ctrl+V**，本机剪贴板图片进入待发送区，不自动发送。Herdr 在传输成功后显示抓图和传输总耗时（如 `saving used 0.23s`）。本地 Pi 和其他终端沿用原生粘贴。远端需启用含 `herdr-inbox.ts` 的 `pi-kongdd`，旧会话执行一次 `/reload`。
+
+`pi-shot.sh` 与本机 `pi-kongdd` 共用 `PATH` 中的 `clipboard-image`（[system-utils.rs](https://github.com/kongdd/system-utils.rs)），无需在远端安装该命令。图片通过 SSH 传输（空闲复用 30 分钟），非直连使用 `hc put`。
+
+验证：`npm test`。

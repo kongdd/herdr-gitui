@@ -11,7 +11,8 @@ cache=$HOME/.cache/herdr-pi
 # 普通 SSH 直接传 PNG；经由其他连接方式的机器走 hc put。
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pi-shot.XXXXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
-"$HOME/.config/herdr/gitui/bin/clipboard-image" --output "$tmp/image"
+export PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin"
+clipboard-image --output "$tmp/image"
 size=$(wc -c < "$tmp/image" | tr -d ' ')
 name="pi-shot-${tmp##*.}-$size.png"
 
@@ -42,5 +43,5 @@ ln "$part" "$dir/$name"
 
 mkdir -p "$cache"
 ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=4 \
-    -o ControlMaster=auto -o ControlPersist=10m -S "$cache/ssh-%C" \
+    -o ControlMaster=auto -o ControlPersist=30m -S "$cache/ssh-%C" \
     -- "$host" "sh -c '$receive' pi-shot $session/$terminal $name $size" < "$tmp/image"

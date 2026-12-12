@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
 
-const script = resolve(import.meta.dirname, '../herdr/pi-shot.sh');
+const mod = resolve(import.meta.dirname, '../mods/pi-clipboard');
 const mocks = {
   'gpui-kit': 'export class View {} export function div() {}',
-  herdr: 'export const { agents, checking, exec, focused, hc, home, nextCommand, notify, run } = globalThis.host',
+  herdr: 'export const { agents, checking, exec, focused, hc, appHome, nextCommand, notify, run } = globalThis.host',
 };
 registerHooks({ resolve(name, ctx, next) {
   if (!Object.hasOwn(mocks, name)) return next(name, ctx);
@@ -20,13 +20,17 @@ const calls = [];
 let terminal, machine, command;
 globalThis.host = {
   agents: () => [{ app: 'pi', address: 'mac/t1' }, { app: 'codex', address: 'mac/t2' }],
-  checking: () => false, home: () => '/home/test', focused: () => ({ terminal }),
+  checking: () => false, appHome: () => '/home/test', focused: () => ({ terminal }),
   nextCommand: () => { const key = command; command = null; return key || new Promise(() => {}); },
   hc: async () => ({ code: 0, stdout: JSON.stringify({ machines: [machine] }) }),
-  exec: async (_, args) => { calls.push(args.slice(1)); return { code: 0 }; },
+  exec: async (_, args) => {
+    assert.equal(args[0], '/home/test/mods/pi-clipboard/pi-shot.sh');
+    calls.push(args.slice(1));
+    return { code: 0 };
+  },
   run: action => calls.push(action), notify: e => calls.push(e.body),
 };
-const { default: Clipboard } = await import('../herdr/main.js');
+const { default: Clipboard } = await import(join(mod, 'main.js'));
 
 async function paste(address, key = 'paste-image') {
   terminal = address;
@@ -37,13 +41,15 @@ async function paste(address, key = 'paste-image') {
   return calls.splice(0);
 }
 
-test('Ctrl+V keeps native paste outside remote Pi and locks the SSH destination', async () => {
+test('Ctrl+V keeps native paste and reports elapsed time only after successful remote saves', async t => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => now += 234);
   machine = { name: 'mac', target: 'work-mac', session: 'test-core' };
   for (const id of ['t1', 'other/t1', 'mac/t2']) assert.deepEqual(await paste(id), ['terminal.paste_image']);
   assert.deepEqual(await paste(null), []);
-  assert.deepEqual(await paste('mac/t1'), [['mac/t1', 'work-mac', 'test-core']]);
+  assert.deepEqual(await paste('mac/t1'), [['mac/t1', 'work-mac', 'test-core'], 'saving used 0.23s']);
   machine.via = true;
-  assert.deepEqual(await paste('mac/t1'), [['mac/t1', '', 'test-core']]);
+  assert.deepEqual(await paste('mac/t1'), [['mac/t1', '', 'test-core'], 'saving used 0.23s']);
   machine.session = 'bad;session';
   assert.deepEqual(await paste('mac/t1'), ['Invalid core session']);
 });
@@ -52,7 +58,9 @@ test('Ctrl+V keeps native paste outside remote Pi and locks the SSH destination'
 test('SSH publishes one complete image; offline Pi fails without fallback; via uses hc put', t => {
   const home = mkdtempSync(join(tmpdir(), 'pi-shot-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const bin = join(home, '.config/herdr/gitui/bin');
+  const script = join(home, 'pi-shot.sh');
+  copyFileSync(join(mod, 'pi-shot.sh'), script);
+  const bin = join(home, 'tools');
   const route = join(home, '.cache/herdr-pi/inbox/default');
   const inbox = join(home, 'inbox with spaces');
   for (const dir of [bin, route, inbox]) mkdirSync(dir, { recursive: true });
