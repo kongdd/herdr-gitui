@@ -55,4 +55,12 @@ Pi 收到输入时立即更新侧栏摘要，排队消息也不必等待处理�
 
 `pi-shot.sh` 与本机 `pi-kongdd` 共用 `PATH` 中的 `clipboard-image`（[system-utils.rs](https://github.com/kongdd/system-utils.rs)），无需在远端安装该命令。图片通过 SSH 传输（空闲复用 30 分钟），非直连使用 `hc put`。
 
+## 远端 Friday 语音
+
+右上角喇叭默认静音，点击后在本机播放远端 Pi 新合成的语音。再次点击会停止转播、丢弃排队音频，远端恢复原播放方式。本机 Pi 不受影响。
+
+远端需安装支持 Herdr 的 [pi-friday](https://github.com/kongdd/pi-friday.ts) 和 `edge-tts-rust`，更新后执行 `/reload`、`/friday on`、`/friday test`。本机优先使用 `audio-player`，也可使用 Friday 自带的 `audio-play` 或 macOS 的 `afplay`。
+
+打开时每 60 秒续订远端 Pi 终端，150 秒无续订自动失效。`gitui.audio` 标签仅含临时标识，MP3 通过 `hc exec` 拉取，无需转发端口或改写 `Friday.json`。
+
 验证：`npm test`。

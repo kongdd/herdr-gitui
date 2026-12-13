@@ -19,7 +19,7 @@ globalThis.host = {
   run: (...args) => calls.push(args),
 };
 const mocks = {
-  herdr: `export const { openOverlay, props, theme, closeOverlay, terminals, panes, run,
+  herdr: `export const { openOverlay, props, theme, closeOverlay, terminals, terminalRows, panes, run, appHome,
     checking, nextCommand, exec, focused, hc, notify, spaces, layout, setShared, shared, keys, window,
     layoutOptions, settings } = globalThis.host`,
   'gpui-kit': 'export class View {} export const div = globalThis.element, image = div, svg = div, PathBuilder = div, Background = div;',

@@ -4,6 +4,7 @@ import { checking, closeOverlay, nextCommand, props, theme } from "herdr";
 import { closeAgent, closeSubagents, paste } from "./address.js";
 import Tabs, { openApp } from "./tabs.js";
 import Menu from "./menu.js";
+import { friday } from "./friday.js";
 import SheetSide from "./sheet-side/main.js";
 
 function agentMenu(t, options) {
@@ -41,6 +42,10 @@ export default class GitUI extends View {
         else if (toolbar) openApp(command, cx);
       }
     });
+  }
+
+  async close() {
+    if (this.child && props()?.part === "tabs" && !props().hidden) await friday.stop();
   }
 
   render() {

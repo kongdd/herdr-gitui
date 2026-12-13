@@ -3,6 +3,7 @@ import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { githubUrl, location, openProject } from "./repository.js";
 import { inkOn, mix } from "./colors.js";
 import { openTabMenu } from "./menu.js";
+import { friday } from "./friday.js";
 import { spaces, panes, focused, exec, hc, notify, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, sidebarButton, togglePosition, hideSidebar, showSidebar } from "./sheet-side/sidebar.js";
 
@@ -38,6 +39,13 @@ function label(tab, lead) {
   return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 
+function waveform(t) {
+  return h_flex().size_full().rounded(4).bg(t.accent).items_center().justify_center().gap(1.5)
+    .children([620, 440, 540, 390, 680].map((period, i) =>
+      div().w(1.6).rounded(1).bg(t.accent_foreground)
+        .loop("height", { from: 4, to: 15 - Math.abs(i - 2) * 3, period })));
+}
+
 function shownPanel(panel, body) {
   return panel && !panel.hidden ? body?.active ?? null : null;
 }
@@ -58,6 +66,7 @@ export default class Tabs extends View {
       this.menu.focus.focus();
       return;
     }
+    if (!checking()) friday.init(cx);
     this.pressed = null;
     this.scroll = ScrollHandle.new();
     this.swipe = { acc: 0, steps: 0, at: 0, last: 0 };
@@ -252,7 +261,12 @@ export default class Tabs extends View {
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     const panels = enabled.filter(id => id === "files" || id === "changes");
     const toolWidth = tabRoom < 300 ? 26 : 32;
-    const tabWidth = tabRoom - (panels.length + apps.size) * (toolWidth + 4);
+    const audio = Boolean(friday.token);
+    const playing = friday.playing || friday.localPlaying;
+    const speaker = playing ? waveform(t) : svg(`mods/gitui/assets/speaker-${audio ? "on" : "off"}.svg`).size(17);
+    const action = audio ? "静音远端 Friday" : "在本机播放远端 Friday";
+    const audioLabel = playing ? `正在播放 ${playing} · ${action}` : action;
+    const tabWidth = tabRoom - (panels.length + apps.size + 1) * (toolWidth + 4);
     const narrowTab = tabWidth < 145;
 
     const stop = (_e, cx) => cx.stop_propagation();
@@ -374,6 +388,7 @@ export default class Tabs extends View {
         .when(panels.includes("files"), el => el.child(panelButton("files", "Files", "mods/gitui/assets/file.svg")))
         .when(panels.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/gitui/assets/changes.svg")))
         .children(Array.from(apps, ([id, label]) => appButton(id, label)))
+        .child(tool("friday-audio", audioLabel, speaker, (_, cx) => friday.toggle(cx), audio))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
           .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, captionSize))
