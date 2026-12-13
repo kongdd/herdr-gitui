@@ -62,19 +62,17 @@ function authority(host) {
 
 export async function openProject(app, { cwd, on, platform = "macos" }, exec, hc, launcher) {
   const mac = platform === "macos";
-  if (app === "explorer") {
+  const explorer = app === "explorer";
+  if (explorer && !mac) {
     // Never pass a remote path to the local file manager.
     const paths = cwd && !on ? [cwd] : [];
     if (platform === "windows") {
       await exec("explorer.exe", paths); // Explorer can return 1 on success.
       return;
     }
-    if (!mac) return output(await exec("xdg-open", paths.length ? paths : ["."]));
-    const open = name => exec("/usr/bin/open", ["-a", name, ...paths]);
-    if ((await open("Explorer")).code !== 0) output(await open("Finder"));
-    return;
+    return output(await exec("xdg-open", paths.length ? paths : ["."]));
   }
-  if (!cwd) throw new Error("No folder selected");
+  if (!cwd && !explorer) throw new Error("No folder selected");
   const git = app === "gitui";
   let folder = cwd;
   if (git) {
@@ -82,14 +80,14 @@ export async function openProject(app, { cwd, on, platform = "macos" }, exec, hc
     folder = output(result).replace(/\r?\n$/, "");
   }
   let target = folder;
-  if (on) {
+  if (on && folder) {
     const { machines } = JSON.parse(output(await hc(["machine", "ls", "--json"])));
     const machine = machines.find(m => m.name === on);
     if (!machine?.target || machine.via) throw new Error(`No SSH target for ${on}`);
     if (!folder.startsWith("/")) throw new Error("SSH requires an absolute Unix path");
     const path = folder.split("/").map(encodeURIComponent).join("/");
     const host = machine.target;
-    if (git || (!mac && app === "zed")) target = `ssh://${host}${path}`;
+    if (git || explorer || (!mac && app === "zed")) target = `ssh://${host}${path}`;
     else if (app === "zed") target = `zed://ssh/${host}${path}`;
     else {
       const scheme = mac ? "vscode://vscode-remote/" : "vscode-remote://";
@@ -100,6 +98,9 @@ export async function openProject(app, { cwd, on, platform = "macos" }, exec, hc
   if (git) {
     const command = mac ? launcher ?? "/Applications/GitUI.app/Contents/MacOS/gitui-launcher" : "gitui-launcher";
     output(await exec(command, [target]));
+  } else if (explorer) {
+    const open = (name, path) => exec("/usr/bin/open", ["-a", name, ...(path ? [path] : [])]);
+    if ((await open("Explorer", target)).code !== 0) output(await open("Finder", on ? null : cwd));
   } else if (mac) {
     output(await exec("/usr/bin/open", ["-a", app === "zed" ? "Zed" : "Visual Studio Code", target]));
   } else if (app === "zed") output(await exec("zed", [target]));

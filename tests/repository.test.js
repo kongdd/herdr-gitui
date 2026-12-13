@@ -62,13 +62,21 @@ test('Explorer opens the local directory and falls back to Finder when unavailab
   ]);
 });
 
-test('Explorer never passes a remote path to a local file manager', async () => {
-  const calls = [];
-  await openProject('explorer', { on: 'mac', cwd: '/remote' }, (_, args) => {
-    calls.push(args);
-    return { code: args[1] === 'Explorer' ? 1 : 0 };
-  });
-  assert.deepEqual(calls, [['-a', 'Explorer'], ['-a', 'Finder']]);
+test('Explorer opens the SSH target and never sends its URL to Finder', async () => {
+  const target = location({}, { terminal: 'mac/t1', cwd: '/repo a/#1%' }, []);
+  const hc = args => {
+    assert.deepEqual(args, ['machine', 'ls', '--json']);
+    return { code: 0, stdout: JSON.stringify({ machines: [{ name: 'mac', target: 'me@work' }] }) };
+  };
+  for (const code of [0, 1]) {
+    const calls = [];
+    await openProject('explorer', target, (_, args) => {
+      calls.push(args);
+      return { code: args[1] === 'Explorer' ? code : 0 };
+    }, hc);
+    assert.deepEqual(calls[0], ['-a', 'Explorer', 'ssh://me@work/repo%20a/%231%25']);
+    assert.deepEqual(calls.slice(1), code ? [['-a', 'Finder']] : []);
+  }
 });
 
 test('Windows and Linux use local launchers for the same four toolbar actions', async () => {

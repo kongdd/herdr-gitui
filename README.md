@@ -37,7 +37,7 @@
 
 Windows/Linux 的启动按钮需要 `git`、`gitui-launcher`、`code`、`zed` 在 PATH 中。该布局的 **Ctrl+Shift+C** 改为打开 VS Code，不再复制。
 
-Explorer 打开当前目录（macOS 未安装时改用 Finder，Windows 用文件资源管理器，Linux 用 `xdg-open`）。远端会话不传入远端路径。
+Explorer 打开当前目录（macOS 未安装时改用 Finder，Windows 用文件资源管理器，Linux 用 `xdg-open`）。macOS 上的新版 Explorer 可通过 SSH 打开远端当前目录。Finder 和其他平台的文件管理器不接收远端路径。
 
 ## Agents 任务摘要
 
