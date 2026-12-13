@@ -1,23 +1,30 @@
 # Herdr GitUI
 
-启动 Herdr 后，双击 `install.command` 或在仓库根目录执行：
+## 一键安装 / 更新
+
+在 macOS 上安装 Git、Node.js 22.18+、Herdr App、hc 和 GitUI。启动 Herdr 后，在终端执行：
 
 ```sh
-./install.sh
+/bin/sh -c "$(curl -fsSL https://raw.githubusercontent.com/kongdd/herdr-gitui/main/install.sh)"
 ```
 
-需要 macOS、Herdr App、hc、GitUI 和 Node.js 22.18+。安装后请保留本目录。
+首次安装到 `~/.config/herdr/herdr-gitui`，请保留该目录。再次运行同一命令即可更新。遇到本地改动或未推送的提交会停止，不会覆盖。[查看安装脚本](install.sh)
 
-双击安装会分别询问是否启用本机 Pi 消息摘要、要同步到哪台已连接的远端。直接回车跳过可选项。也可以单独执行：
+Pi 消息摘要和远端同步均可选，直接回车跳过。只安装本机 Herdr、不询问可选项，在命令末尾追加 ` -- herdr`。
+
+## 本地安装
+
+已有仓库可双击 `install.command`，或在仓库根目录执行：
 
 ```sh
-./install.sh herdr        # 仅安装本机 Herdr，不询问
-./install.sh --pi         # 仅安装本机 Pi 摘要
-./install.sh --remote mac # 仅同步到指定机器，复用 hc 连接
-./install.sh --remote all # 同步到所有已连接且检测到 Pi 的机器
+./setup.sh              # 交互式安装
+./setup.sh herdr        # 仅安装本机 Herdr，不询问
+./setup.sh --pi         # 仅安装本机 Pi 摘要
+./setup.sh --remote mac # 仅同步到指定机器，复用 hc 连接
+./setup.sh --remote all # 同步到所有已连接且检测到 Pi 的机器
 ```
 
-更新时 `git pull` 后再运行同一命令。首次安装或版本变化时，安装器仅向处于 Idle 且输入框确认为空的 Pi 发送 `/reload`。Done 等其他会话请在空闲时手动执行 `/reload`。
+本地更新时 `git pull` 后再运行同一命令。首次安装或版本变化时，安装器仅向处于 Idle 且输入框确认为空的 Pi 发送 `/reload`。Done 等其他会话请在空闲时手动执行 `/reload`。
 
 ## 集中配置
 

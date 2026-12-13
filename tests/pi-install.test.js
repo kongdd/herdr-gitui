@@ -10,7 +10,7 @@ function fixture(t) {
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const root = resolve(import.meta.dirname, '..');
   cpSync(join(root, 'pi'), join(home, 'pi'), { recursive: true });
-  cpSync(join(root, 'install.sh'), join(home, 'install.sh'));
+  cpSync(join(root, 'setup.sh'), join(home, 'setup.sh'));
   for (const name of ['local', 'mac', 'amd']) mkdirSync(join(home, name, 'extensions'), { recursive: true });
   const env = { HOME: home, PATH: `${home}:${process.env.PATH}`, PI_CODING_AGENT_DIR: join(home, 'local'), HC_TERMINAL_ID: 't0' };
   writeFileSync(join(home, 'hc'), `#!/bin/sh
@@ -35,7 +35,7 @@ case "$1" in
   send) test -z "\${HC_TERMINAL_ID:-}"; echo "$*" >> "$HOME/sent"; echo '{"started":false}' ;;
   *) exit 1 ;;
 esac\n`, { mode: 0o700 });
-  const run = (...args) => execFileSync(join(home, 'install.sh'), args, { env, encoding: 'utf8', stdio: 'pipe' });
+  const run = (...args) => execFileSync(join(home, 'setup.sh'), args, { env, encoding: 'utf8', stdio: 'pipe' });
   const file = name => join(home, name, 'extensions/herdr-task.ts');
   const sent = () => readFileSync(join(home, 'sent'), 'utf8').trim().split('\n');
   return { run, file, sent, source: join(home, 'pi/herdr-task.ts') };

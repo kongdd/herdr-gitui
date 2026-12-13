@@ -1,2 +1,2 @@
 #!/bin/sh
-exec "$(dirname "$0")/install.sh" "$@"
+exec "$(dirname "$0")/setup.sh" "$@"

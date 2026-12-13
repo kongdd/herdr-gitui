@@ -63,7 +63,7 @@ async function install(machine) {
 }
 
 async function main(args) {
-  const help = '用法：./install.sh [herdr | --pi | --remote <机器名|all>]';
+  const help = '用法：./setup.sh [herdr | --pi | --remote <机器名|all>]';
   if (args.length === 1 && ['-h', '--help'].includes(args[0])) return console.log(help);
   if (args.length === 1 && args[0] === '--pi') return install('');
   if (args.length && (args.length !== 2 || args[0] !== '--remote' || !args[1])) throw Error(help);
