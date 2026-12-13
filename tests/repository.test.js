@@ -1,6 +1,37 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { githubUrl, location, openProject } from '../mods/gitui/repository.js';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { githubUrl, location, openProject, pushBranch } from '../mods/gitui/repository.js';
+
+test('push only the displayed branch to its tracked upstream and reject stale clicks', async t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'space push-'));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file' };
+  const git = (...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8', stdio: 'pipe' }).trim();
+  git('init', '-b', 'dev');
+  git('init', '--bare', 'remote.git');
+  git('remote', 'add', 'team', './remote.git');
+  const commit = message => git('-c', 'user.name=test', '-c', 'user.email=test@example.org', 'commit', '--allow-empty', '-m', message);
+  commit('base');
+  git('push', '-u', 'team', 'dev:topic');
+  git('config', 'remote.team.push', 'dev:other');
+  commit('ahead');
+  const exec = (cmd, args, options) => {
+    assert.equal(cmd, 'git');
+    assert.equal(options.cwd, cwd);
+    return { code: 0, stdout: git(...args) };
+  };
+  const push = () => pushBranch({ cwd }, 'dev', exec);
+  await push();
+  assert.equal(git('--git-dir=remote.git', 'for-each-ref', '--format=%(refname) %(objectname)'),
+    'refs/heads/topic ' + git('rev-parse', 'HEAD'));
+  git('switch', '-c', 'different');
+  await assert.rejects(push(), /分支已变更/);
+  await assert.rejects(pushBranch({ cwd }, 'different', exec), /未设置远端上游/);
+});
 
 function remotes(entries) {
   return (_, args) => {

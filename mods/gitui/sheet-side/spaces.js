@@ -5,9 +5,10 @@
 
 import { hiddenMachines, hiddenSpaces, machineEye, spaceEye } from "./machines.js";
 import { sidebarRow } from "../colors.js";
+import { pushBranch } from "../repository.js";
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
+import { agents, spaces, machines, panes, run, openOverlay, exec, hc, notify, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -122,6 +123,7 @@ export class SpaceList {
     this.checked = {}; // location key -> when it was last looked at
     this.unsure = new Set(); // locations git couldn't answer for (a machine away)
     this.pending = new Set(); // locations to look at next
+    this.pushing = new Set();
     this.busy = {}; // pane -> an agent working or a program in front of its shell
     this.ready = {}; // machine -> its layout was readable at the last look
     this.at = {}; // space -> its location key at the last look
@@ -329,7 +331,7 @@ export class SpaceList {
       );
       const name = repoName(repo);
       const [ahead, behind] = counts.code === 0 ? counts.stdout.trim().split(/\s+/).map(Number) : [0, 0];
-      const info = { name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git` };
+      const info = { key, name, branch: branch.code === 0 ? branch.stdout.trim().replace(/^refs\/heads\//, "") : "(detached)", ahead, behind, repo: JSON.stringify([on, repo]), linked: repo !== `${top}/.git` };
       this.git[key] = info;
       if (!on) this.watch(repo, cx);
     } catch {
@@ -536,11 +538,41 @@ export class SpaceList {
     });
   }
 
+  pushButton(g, id, t) {
+    const key = g.repo + ":" + g.branch;
+    const busy = this.pushing.has(key);
+    const title = `Git Push · ${g.name} · ${g.branch}`;
+    return h_flex().id(`space-push-${id}`).flex_none().h(18).px(4).rounded(4).items_center()
+      .tooltip(title).accessibility_label(title).text_color(t.accent)
+      .when(!busy, el => el.cursor_pointer().hover(s => s.bg(t.hover)))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => {
+        cx.stop_propagation();
+        if (this.pushing.has(key)) return;
+        this.pushing.add(key);
+        cx.notify();
+        cx.spawn(async cx => {
+          const [on, cwd] = JSON.parse(g.key);
+          try {
+            await pushBranch({ on, cwd }, g.branch, exec);
+            notify({ title, body: "推送成功", level: "success" });
+          } catch (e) {
+            notify({ title, body: String(e.message || e), level: "error" });
+          } finally {
+            this.pushing.delete(key);
+            this.refreshGit(this.sameRepo(g.key, Object.keys(this.git)), cx);
+            cx.notify();
+          }
+        });
+      })
+      .child(busy ? "↑…" : `↑${g.ahead}`);
+  }
+
   // Only what's unusual, after the name: "herdr \u00b7 spike \u21912 \u21931". The repo or
   // branch goes when the name already says it (a worktree is named after its branch),
   // and master/main go: nearly every space is on one. When the row is full, it
   // and the name both start from their text's width and give way in proportion.
-  gitTail(g, tree, name, t) {
+  gitTail(g, tree, { id, name }, t) {
     const raw = g.branch ?? "detached";
     const fullName = name.toLowerCase();
     const emoji = EMOJI.exec(name)?.[0];
@@ -561,7 +593,7 @@ export class SpaceList {
       .text_size(10.5)
       .text_color(t.dim).opacity(0.85)
       .when(Boolean(where), (el) => el.child(div().min_w(0).max_w(110).truncate().tooltip(where).child(where)))
-      .when(g.ahead > 0, (el) => el.child(div().flex_none().child(`\u2191${g.ahead}`)))
+      .when(g.ahead > 0, el => el.child(this.pushButton(g, id, t)))
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
@@ -632,7 +664,7 @@ export class SpaceList {
             .h(15).min_w(17).px(5).rounded_full().items_center().justify_center()
             .bg(t.selected).text_size(10).text_color(agentCount ? t.muted : t.dim)
             .tooltip(agentLabel(agentCount)).child(String(agentCount))))
-          .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
+          .child(g ? this.gitTail(g, tree, w, t) : div().flex_1()),
       );
   }
 

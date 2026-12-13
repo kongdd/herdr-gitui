@@ -9,6 +9,7 @@ const agents = ['t1', 'mac/t1', 'mac/t2'].map(address => ({
 let order;
 globalThis.host = {
   checking: () => true, spaces: () => [], panes: () => [], focused: () => null,
+  exec: (...args) => globalThis.gitExec(...args), notify: event => globalThis.toast(event),
   shared: key => settings.get(key), setShared: (key, value) => settings.set(key, value),
   agents: () => agents, layoutOptions: () => ({}), setAgentOrder: list => { order = list; },
   terminals: () => [{ address: 'mac/t3', parent: 't1', state: 'live', status: 'blocked' }],
@@ -29,7 +30,7 @@ globalThis.element = () => new Proxy({}, {
 });
 const mocks = {
   herdr: `export const { agents, terminals, panes, focused, spaces, machines, hc, run, shared,
-    setShared, setAgentOrder, window, layoutOptions, checking, openOverlay, exec, watchFolder } = globalThis.host`,
+    setShared, setAgentOrder, window, layoutOptions, checking, openOverlay, exec, notify, watchFolder } = globalThis.host`,
   'gpui-kit': 'export const div = globalThis.element, svg = div;',
   'gpui-base': 'export const h_flex = globalThis.element, v_flex = h_flex;',
   '../address.js': 'export const addressMenu = () => {};',
@@ -59,6 +60,46 @@ test('the Spaces button ignores hidden machines, whether expanded or folded', t 
   assert.deepEqual(spaces.folded, new Set([null, 'mac', 'p520']));
   click('Expand all visible machines');
   assert.deepEqual(spaces.folded, new Set(['p520']));
+});
+
+test('space ↑ pushes once on its own machine, stops row selection and refreshes after failure', async t => {
+  const list = new SpaceList({}, false);
+  const space = { id: 's1', machine: 'mac', folder: '/repo a', name: 'repo' };
+  const key = JSON.stringify([space.machine, space.folder]);
+  list.shown.add(space.id);
+  list.git[key] = { key, name: 'repo', branch: 'dev', repo: 'common', ahead: 2, behind: 1 };
+  const calls = [], notices = [], tasks = [];
+  globalThis.gitExec = (cmd, args, options) => {
+    calls.push([cmd, args, options]);
+    return args[0] === 'for-each-ref' ? { code: 0, stdout: '* refs/heads/dev team refs/heads/topic\n' }
+      : { code: 1, stderr: 'rejected' };
+  };
+  globalThis.toast = event => notices.push(event);
+  t.after(() => { delete globalThis.gitExec; delete globalThis.toast; });
+  let stopped = 0, refreshed;
+  list.refreshGit = keys => { refreshed = new Set(keys); };
+  const cx = { notify() {}, stop_propagation() { stopped++; }, spawn(fn) { tasks.push(fn(cx)); } };
+  const draw = () => {
+    controls.clear();
+    list.grouped({ chrome: '#ffffff' }, false, [space], [], {});
+    return controls.get('space-push-s1');
+  };
+  const button = draw();
+  assert.equal(button.child, '↑2');
+  button.on_mouse_down({}, cx);
+  button.on_click({}, cx);
+  assert.equal(stopped, 2);
+  assert.equal(draw().child, '↑…');
+  button.on_click({}, cx);
+  await Promise.all(tasks);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], ['git', ['push', '--no-follow-tags', '--', 'team', 'refs/heads/dev:refs/heads/topic'],
+    { on: 'mac', cwd: '/repo a', timeout: 120_000 }]);
+  assert.equal(notices[0].body, 'rejected');
+  assert.deepEqual(refreshed, new Set([key]));
+  assert.equal(draw().child, '↑2');
+  list.git[key].ahead = 0;
+  assert.equal(draw(), undefined);
 });
 
 test('space counts include empty spaces and follow both eyes', t => {

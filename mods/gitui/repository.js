@@ -18,6 +18,17 @@ function runGit({ cwd, on, platform = "macos" }, exec, hc, ...args) {
     : exec(platform === "macos" ? "/usr/bin/git" : "git", command);
 }
 
+// Use the displayed branch's upstream, never a default push refspec for other branches.
+export async function pushBranch({ on, cwd }, branch, exec) {
+  const ref = "refs/heads/" + branch;
+  const format = "%(HEAD) %(refname) %(upstream:remotename) %(upstream:remoteref)";
+  const result = await exec("git", ["for-each-ref", "--format=" + format, ref], { on, cwd });
+  const [head, current, remote, target] = output(result).trim().split(/\s+/);
+  if (head !== "*" || current !== ref) throw new Error("当前分支已变更，请刷新后重试");
+  if (!remote || remote === "." || !target?.startsWith("refs/heads/")) throw new Error("未设置远端上游分支");
+  output(await exec("git", ["push", "--no-follow-tags", "--", remote, ref + ":" + target], { on, cwd, timeout: 120_000 }));
+}
+
 function githubRemote(remote) {
   if (!remote.includes("://")) {
     const colon = remote.indexOf(":");
