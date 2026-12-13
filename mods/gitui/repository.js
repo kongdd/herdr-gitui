@@ -71,6 +71,26 @@ function authority(host) {
   return [...json].map(c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
 }
 
+async function sshTarget(on, hc) {
+  const { machines } = JSON.parse(output(await hc(["machine", "ls", "--json"])));
+  const machine = machines.find(m => m.name === on);
+  return machine?.via ? null : machine?.target;
+}
+
+const encodePath = path => path.split("/").map(encodeURIComponent).join("/");
+
+export async function vscodeFileUrl(on, path, { line = 1, column }, hc) {
+  const host = await sshTarget(on, hc);
+  if (!host) return null;
+  if (path.startsWith("~/")) {
+    const home = output(await hc(["exec", "--on", on, "--", "sh", "-c", 'printf %s "$HOME"']));
+    path = home + path.slice(1);
+  }
+  if (!path.startsWith("/")) throw new Error("SSH requires an absolute Unix path");
+  // VS Code treats remote protocol URLs without a line suffix as folders.
+  return `vscode://vscode-remote/ssh-remote+${authority(host)}${encodePath(path)}:${line}${column ? ":" + column : ""}`;
+}
+
 export async function openProject(app, { cwd, on, platform = "macos" }, exec, hc, launcher) {
   const mac = platform === "macos";
   const explorer = app === "explorer";
@@ -92,12 +112,10 @@ export async function openProject(app, { cwd, on, platform = "macos" }, exec, hc
   }
   let target = folder;
   if (on && folder) {
-    const { machines } = JSON.parse(output(await hc(["machine", "ls", "--json"])));
-    const machine = machines.find(m => m.name === on);
-    if (!machine?.target || machine.via) throw new Error(`No SSH target for ${on}`);
+    const host = await sshTarget(on, hc);
+    if (!host) throw new Error(`No SSH target for ${on}`);
     if (!folder.startsWith("/")) throw new Error("SSH requires an absolute Unix path");
-    const path = folder.split("/").map(encodeURIComponent).join("/");
-    const host = machine.target;
+    const path = encodePath(folder);
     if (git || explorer || (!mac && app === "zed")) target = `ssh://${host}${path}`;
     else if (app === "zed") target = `zed://ssh/${host}${path}`;
     else {
