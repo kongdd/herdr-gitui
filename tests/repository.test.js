@@ -1,6 +1,50 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { location, openProject } from '../mods/gitui/repository.js';
+import { githubUrl, location, openProject } from '../mods/gitui/repository.js';
+
+function remotes(entries) {
+  return (_, args) => {
+    const name = args.at(-1);
+    if (name === 'remote') return { code: 0, stdout: Object.keys(entries).join('\n') };
+    assert.deepEqual(args.slice(2), ['remote', 'get-url', '--all', '--', name]);
+    return { code: 0, stdout: entries[name] };
+  };
+}
+
+test('GitHub prefers origin, checking every fetch URL and dropping credentials', async () => {
+  const exec = remotes({
+    backup: 'git@github.com:team/backup.git',
+    origin: 'https://gitlab.com/team/app.git\nhttps://user:token@github.com/user/my.repo.git\n',
+  });
+  assert.equal(await githubUrl({ cwd: '/src' }, exec), 'https://github.com/user/my.repo');
+});
+
+test('SSH checks other remotes when origin is not on GitHub', async () => {
+  const exec = remotes({
+    origin: 'https://github.com.example.org/alice/app.git',
+    upstream: 'ssh://git@ssh.github.com:443/team/app.git',
+  });
+  const hc = args => {
+    assert.deepEqual(args.slice(0, 5), ['exec', '--on', 'mac', '--', 'git']);
+    return exec('git', args.slice(5));
+  };
+  assert.equal(await githubUrl({ cwd: '/src', on: 'mac' }, null, hc), 'https://github.com/team/app');
+});
+
+test('GitHub normalizes SSH shorthand and Git URLs', async () => {
+  for (const origin of ['git@github.com:user/app.git', 'git://GitHub.com/user/app/'])
+    assert.equal(await githubUrl({ cwd: '/src' }, remotes({ origin })), 'https://github.com/user/app');
+});
+
+test('GitHub stays closed without a valid GitHub fetch URL', async () => {
+  assert.equal(await githubUrl({}), null);
+  assert.equal(await githubUrl({ cwd: '/src' }, () => ({ code: 128 })), null);
+  assert.equal(await githubUrl({ cwd: '/src' }, remotes({})), null);
+  for (const origin of [
+    'git@gitlab.com:user/repo.git', 'https://ssh.github.com/user/app', 'ftp://github.com/user/app',
+    'https://github.com/user/app/issues', 'git@github.com:user/...git', 'git@github.com:user/' + 'a'.repeat(101),
+  ]) assert.equal(await githubUrl({ cwd: '/src' }, remotes({ origin })), null);
+});
 
 test('Explorer opens the local directory and falls back to Finder when unavailable', async () => {
   const cwd = '/new repo/src';

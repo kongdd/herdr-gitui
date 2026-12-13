@@ -1,6 +1,6 @@
 import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { location, openProject } from "./repository.js";
+import { githubUrl, location, openProject } from "./repository.js";
 import { inkOn, mix } from "./colors.js";
 import { openTabMenu } from "./menu.js";
 import { spaces, panes, focused, exec, hc, notify, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
@@ -10,14 +10,18 @@ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarM
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
-const apps = new Map([["explorer", "Explorer"], ["gitui", "GitUI"], ["vscode", "VS Code"], ["zed", "Zed"]]);
+const apps = new Map([["github", "GitHub"], ["explorer", "Explorer"], ["gitui", "GitUI"], ["vscode", "VS Code"], ["zed", "Zed"]]);
 
 export function openApp(id, cx) {
   if (!apps.has(id)) return;
   const target = location(spaces().find(s => s.active), focused(), panes(), window()?.platform);
-  cx.spawn(async () => {
-    try { await openProject(id, target, exec, hc); }
-    catch (e) { notify({ title: apps.get(id), body: String(e.message || e), level: "error" }); }
+  cx.spawn(async cx => {
+    try {
+      if (id === "github") {
+        const url = await githubUrl(target, exec, hc);
+        if (url) cx.open_url(url);
+      } else await openProject(id, target, exec, hc);
+    } catch (e) { notify({ title: apps.get(id), body: String(e.message || e), level: "error" }); }
   });
 }
 
@@ -339,7 +343,9 @@ export default class Tabs extends View {
         (_, cx) => this.choosePanel(space, on ? null : id, cx), on);
     };
     const appButton = (id, label) => tool(`open-${id}`, label,
-      image(`mods/gitui/assets/${id}.png`).size(id === "gitui" ? 22 : 16), (_, cx) => openApp(id, cx));
+      id === "github" ? svg("mods/gitui/assets/github.svg").size(16)
+        : image(`mods/gitui/assets/${id}.png`).size(id === "gitui" ? 22 : 16),
+      (_, cx) => openApp(id, cx));
     const windowIcon = name => svg(`mods/tabs/win-${name}.svg`).size(windows && !compact ? 16 : 14);
     const captionSize = compact ? 20 : windows ? 28 : 22;
     return h_flex().id("sheet-tab-row").relative().size_full().min_w(0).pl(left).pr(right)

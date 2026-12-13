@@ -7,7 +7,7 @@ import { hiddenMachines, hiddenSpaces, machineEye, spaceEye } from "./machines.j
 import { sidebarRow } from "../colors.js";
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
+import { agents, spaces, machines, panes, run, openOverlay, exec, hc, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 // `ps`: panes(), read once by the caller (each read copies every pane).
@@ -70,6 +70,7 @@ export const DEFAULT_COLOR = PALETTE[0][0];
 // too pale under a letter, so color names map to one strong color per hue, light and dark alike.
 const STRONG = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ansi5: "#7461e0", ansi2: "#2f8f55", ansi1: "#c24f84" };
 const lettersOn = () => layoutOptions().space_marks === "letter";
+const agentLabel = count => `${count} ${count === 1 ? "agent" : "agents"}`;
 // The color a space shows: the swatches in its menu use the same one.
 export const markFill = (t, color) => lettersOn() && STRONG[color ?? DEFAULT_COLOR] || colorFill(t, color);
 const luminance = hex => {
@@ -444,10 +445,15 @@ export class SpaceList {
   grouped(t, collapsed, sp, ms, colors) {
     const rows = this.ordered(sp, ms);
     const fromIndex = this.pressed === null ? -1 : sp.findIndex(s => s.id === this.pressed);
+    const hidden = hiddenMachines();
     const hiddenBySpace = hiddenSpaces();
+    const counts = new Map();
+    for (const { space } of agents()) counts.set(space, (counts.get(space) ?? 0) + 1);
     const draw = r => {
       const fill = markFill(t, colors[r.w.id]);
-      return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp, hiddenBySpace.has(r.w.id));
+      const spaceHidden = hiddenBySpace.has(r.w.id);
+      if (!spaceHidden && !hidden.has(r.w.machine ?? null)) r.agentCount = counts.get(r.w.id) ?? 0;
+      return collapsed ? this.compact(r, t, fill) : this.row(r, t, fill, fromIndex, sp, spaceHidden);
     };
     // Where the active space's row lands among the children this returns: the list scrolls by its direct
     // children, and machine headers, login notes and loading rows count too.
@@ -460,7 +466,6 @@ export class SpaceList {
         || sp.some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
     const loadingRow = m => h_flex().id(`machine-loading-${m ?? "local"}`).h(28).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, el => el.justify_center()).text_size(12).text_color(t.dim).child(collapsed ? "…" : "Loading…");
-    const hidden = hiddenMachines();
     const machineNames = [null, ...remote];
     this.visibleMachines = machineNames.filter(name => !hidden.has(name));
     return machineNames.flatMap((m) => {
@@ -560,7 +565,7 @@ export class SpaceList {
       .when(g.behind > 0, (el) => el.child(div().flex_none().child(`\u2193${g.behind}`)));
   }
 
-  row({ w, i, g, tree }, t, fill, fromIndex, sp, agentsHidden) {
+  row({ w, i, g, tree, agentCount }, t, fill, fromIndex, sp, agentsHidden) {
     const on = w.active;
     const height = tree ? 24 : 26;
     const hovered = this.hoveredSpace === w.id;
@@ -623,11 +628,15 @@ export class SpaceList {
           .child(div().flex_initial().min_w(SIDE_MIN).truncate().text_size(12.5)
             .font_bold().text_color(on || hovered ? t.foreground : t.muted)
             .child(emoji && !tree ? w.name.slice(emoji.length).trimStart() : w.name))
+          .when(agentCount !== undefined, el => el.child(h_flex().id(`space-count-${w.id}`).flex_none()
+            .h(15).min_w(17).px(5).rounded_full().items_center().justify_center()
+            .bg(t.selected).text_size(10).text_color(agentCount ? t.muted : t.dim)
+            .tooltip(agentLabel(agentCount)).child(String(agentCount))))
           .child(g ? this.gitTail(g, tree, w.name, t) : div().flex_1()),
       );
   }
 
-  compact({ w }, t, fill) {
+  compact({ w, agentCount }, t, fill) {
     const emoji = EMOJI.exec(w.name)?.[0];
     return railCell(spaceBackground(h_flex().id(`space-${w.id}`), t, w, fill)
       .relative()
@@ -638,7 +647,7 @@ export class SpaceList {
       .items_center()
       .on_click(() => run("space.select", { id: w.id }))
       .on_mouse_down("right", () => this.menu(w))
-      .tooltip(w.name)
+      .tooltip(agentCount === undefined ? w.name : `${w.name} · ${agentLabel(agentCount)}`)
       // The same mark as the open list (the color dot a size up), so a folded space is still recognised.
       .child(lettersOn() ? letterMark(w.name, fill, 18, 10.5)
         : emoji ? div().text_size(14).child(emoji)

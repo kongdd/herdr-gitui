@@ -24,7 +24,7 @@
 | 仓库路径 | 内容 |
 | --- | --- |
 | `layouts/main-gitui.json` | 唯一布局 `main-gitui` |
-| `mods/gitui/` | Changes 打开 GitUI、Agents / Tab / Pane 右键复制地址 |
+| `mods/gitui/` | Agents / Tab / Pane 右键复制地址 |
 | `mods/gitui/tabs.js` | 标签栏及 Explorer、GitUI、VS Code、Zed 入口 |
 | `mods/pi-clipboard/` | 远端 Pi 贴图 |
 | `{keys,settings}.json` | Herdr 快捷键和偏好 |

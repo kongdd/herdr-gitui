@@ -419,33 +419,13 @@
                         },
                         {
                           "id": "changes",
-                          "type": "column",
-                          "resizable": false,
-                          "children": [
-                            {
-                              "id": "gitui-button",
-                              "type": "block",
-                              "size": {
-                                "px": 32
-                              },
-                              "content": {
-                                "mod": "gitui",
-                                "props": {
-                                  "gitui": "/Applications/GitUI.app/Contents/MacOS/gitui-launcher"
-                                }
-                              }
-                            },
-                            {
-                              "id": "gitui-changes",
-                              "type": "block",
-                              "content": {
-                                "mod": "changes",
-                                "props": {
-                                  "bare": true
-                                }
-                              }
+                          "type": "block",
+                          "content": {
+                            "mod": "changes",
+                            "props": {
+                              "bare": true
                             }
-                          ]
+                          }
                         }
                       ]
                     }

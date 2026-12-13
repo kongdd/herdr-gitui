@@ -61,6 +61,24 @@ test('the Spaces button ignores hidden machines, whether expanded or folded', t 
   assert.deepEqual(spaces.folded, new Set(['p520']));
 });
 
+test('space counts include empty spaces and follow both eyes', t => {
+  t.after(() => settings.clear());
+  const spaces = new SpaceList({}, false);
+  const rows = ['s1', 's2', 's3'].map(id => ({ id, name: 'repo', machine: id === 's1' ? 'mac' : null }));
+  spaces.shown = new Set(rows.map(s => s.id));
+  const draw = (rail = false) => {
+    controls.clear();
+    spaces.grouped({ chrome: '#ffffff' }, rail, rows, [], {});
+    return rows.map(s => controls.get(`space-count-${s.id}`)?.child);
+  };
+  assert.deepEqual(draw(), ['1', '2', '0']);
+  draw(true);
+  assert.equal(controls.get('space-s2').tooltip, 'repo · 2 agents');
+  settings.set('gitui.agents.hiddenMachines', ['mac']);
+  settings.set('gitui.agents.hiddenSpaces', ['s2']);
+  assert.deepEqual(draw(), [undefined, undefined, '0']);
+});
+
 test('space eye hides only its agents, including pins and helpers, until reopened', t => {
   settings.clear();
   agents.push({ address: 'mac/t3', space: 's1', status: 'blocked', title: 'helper' });

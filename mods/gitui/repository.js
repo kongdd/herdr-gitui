@@ -11,6 +11,48 @@ function output(result) {
   return result.stdout;
 }
 
+function runGit({ cwd, on, platform = "macos" }, exec, hc, ...args) {
+  const command = ["-C", cwd, ...args];
+  return on
+    ? hc(["exec", "--on", on, "--", "git", ...command])
+    : exec(platform === "macos" ? "/usr/bin/git" : "git", command);
+}
+
+function githubRemote(remote) {
+  if (!remote.includes("://")) {
+    const colon = remote.indexOf(":");
+    if (colon < 1) return null;
+    remote = "ssh://" + remote.slice(0, colon) + "/" + remote.slice(colon + 1);
+  }
+  let url;
+  try { url = new URL(remote); } catch { return null; }
+  const host = url.hostname.toLowerCase();
+  if (!["http:", "https:", "ssh:", "git:"].includes(url.protocol)) return null;
+  if (host !== "github.com" && !(url.protocol === "ssh:" && host === "ssh.github.com")) return null;
+
+  const parts = url.pathname.replace(/^\/+|\/+$/g, "").split("/");
+  if (parts.length !== 2) return null;
+  parts[1] = parts[1].replace(/\.git$/, "");
+  if (!parts.every(name => /^[\w.-]{1,100}$/.test(name) && name !== "." && name !== "..")) return null;
+  return "https://github.com/" + parts.join("/");
+}
+
+export async function githubUrl(target, exec, hc) {
+  if (!target.cwd) return null;
+  const result = await runGit(target, exec, hc, "remote");
+  if (result.code !== 0) return null;
+  const names = result.stdout.split(/\r?\n/).filter(Boolean);
+  names.sort((a, b) => (b === "origin") - (a === "origin"));
+  for (const name of names) {
+    const urls = output(await runGit(target, exec, hc, "remote", "get-url", "--all", "--", name));
+    for (const remote of urls.split(/\r?\n/)) {
+      const url = githubRemote(remote);
+      if (url) return url;
+    }
+  }
+  return null;
+}
+
 function authority(host) {
   if (/^[a-z0-9._-]+$/.test(host)) return host;
   const [name, user] = host.split("@").reverse();
@@ -36,10 +78,7 @@ export async function openProject(app, { cwd, on, platform = "macos" }, exec, hc
   const git = app === "gitui";
   let folder = cwd;
   if (git) {
-    const args = ["-C", cwd, "rev-parse", "--show-toplevel"];
-    const result = on
-      ? await hc(["exec", "--on", on, "--", "git", ...args])
-      : await exec(mac ? "/usr/bin/git" : "git", args);
+    const result = await runGit({ cwd, on, platform }, exec, hc, "rev-parse", "--show-toplevel");
     folder = output(result).replace(/\r?\n$/, "");
   }
   let target = folder;

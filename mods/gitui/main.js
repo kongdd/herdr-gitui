@@ -1,8 +1,7 @@
 import { View } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { checking, closeOverlay, exec, focused, hc, nextCommand, notify, panes, props, spaces, theme, window } from "herdr";
+import { checking, closeOverlay, nextCommand, props, theme } from "herdr";
 import { closeAgent, closeSubagents, paste } from "./address.js";
-import { location, openProject } from "./repository.js";
 import Tabs, { openApp } from "./tabs.js";
 import Menu from "./menu.js";
 import SheetSide from "./sheet-side/main.js";
@@ -44,36 +43,10 @@ export default class GitUI extends View {
     });
   }
 
-  open(launcher, cx) {
-    if (this.busy) return;
-    const repo = location(spaces().find(s => s.active), focused(), panes(), window()?.platform);
-    this.busy = true;
-    cx.notify();
-    cx.spawn(async cx => {
-      try {
-        await openProject("gitui", repo, exec, hc, launcher);
-      } catch (e) {
-        notify({ title: "GitUI", body: String(e.message || e), level: "error" });
-      } finally {
-        this.busy = false;
-        cx.notify();
-      }
-    });
-  }
-
   render() {
     if (this.child) return this.child;
     if (this.side) return this.side.render();
-    const t = theme();
     const options = props();
-    if (options?.hcAddress) return agentMenu(t, options);
-    const button = h_flex().id("open-gitui").items_center().cursor_pointer()
-      .h(26).px(8).rounded(6).text_size(12).text_color(t.foreground).bg(t.raised)
-      .hover(s => s.bg(t.hover).text_color(t.foreground))
-      .accessibility_label("Open in GitUI").tooltip("Open in GitUI")
-      .on_mouse_down("left", (_, cx) => cx.stop_propagation())
-      .on_click((_, cx) => this.open(options?.gitui, cx))
-      .child(this.busy ? "Opening…" : "Open in GitUI");
-    return h_flex().size_full().items_center().px(8).child(button);
+    return options?.hcAddress ? agentMenu(theme(), options) : h_flex();
   }
 }
