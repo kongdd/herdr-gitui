@@ -3,10 +3,21 @@
 启动 Herdr 后，双击 `install.command` 或在仓库根目录执行：
 
 ```sh
-./install.command
+./install.sh
 ```
 
 需要 macOS、Herdr App、hc、GitUI 和 Node.js 22.18+。安装后请保留本目录。
+
+双击安装会分别询问是否启用本机 Pi 消息摘要、要同步到哪台已连接的远端。直接回车跳过可选项。也可以单独执行：
+
+```sh
+./install.sh herdr        # 仅安装本机 Herdr，不询问
+./install.sh --pi         # 仅安装本机 Pi 摘要
+./install.sh --remote mac # 仅同步到指定机器，复用 hc 连接
+./install.sh --remote all # 同步到所有已连接且检测到 Pi 的机器
+```
+
+更新时 `git pull` 后再运行同一命令。首次安装或版本变化时，安装器仅向处于 Idle 且输入框确认为空的 Pi 发送 `/reload`。Done 等其他会话请在空闲时手动执行 `/reload`。
 
 ## 集中配置
 
@@ -18,7 +29,7 @@
 | `mods/pi-clipboard/` | 远端 Pi 贴图 |
 | `{keys,settings}.json` | Herdr 快捷键和偏好 |
 
-直接修改仓库根目录下的配置文件。安装器将布局和插件软链接到 `~/.config/herdr-app/`（可用 `HERDR_APP_HOME` 指定）。GitUI 自行管理偏好设置。已有不同的偏好设置会保留；不同的快捷键仅合并剪贴板和应用启动绑定，遇到自定义绑定冲突则停止。原文件备份在 Herdr 配置目录的 `backups/herdr-gitui-*/`。不管理会话、窗口状态或 Pi 配置。
+直接修改仓库根目录下的配置文件。安装器将布局和插件软链接到 `~/.config/herdr-app/`（可用 `HERDR_APP_HOME` 指定）。GitUI 自行管理偏好设置。已有不同的偏好设置会保留；不同的快捷键仅合并剪贴板和应用启动绑定，遇到自定义绑定冲突则停止。原文件备份在 Herdr 配置目录的 `backups/herdr-gitui-*/`。不改写 Pi 的 settings.json。
 
 安装时只启用 `main-gitui`，不改写其他布局。若 Herdr 仍缓存旧插件，切到 `main` 再切回即可。
 
@@ -34,15 +45,7 @@ Explorer 打开当前目录（macOS 未安装时改用 Finder，Windows 用文�
 
 侧栏隐藏重复的 `pi` 和终端地址。同一 Space 的同名任务按窗格顺序编号，不随状态排序变化。鼠标悬停在 Agent 或子 Agent 上按 **⌘V** 复制完整地址（如 `mac/t2j`），不切换焦点。移开后仍为粘贴。
 
-Pi 收到输入时立即更新侧栏摘要，排队消息也不必等待处理。显示最新一条用户文字消息的首行（最多 48 个字符），没有文字时显示会话名。在运行 Pi 的机器上手动安装扩展，已有会话执行 `/reload`：
-
-```sh
-mkdir -p ~/.pi/agent/extensions
-# 旧版 .js 入口可能在 /reload 后沿用缓存，仅移除本项目的旧链接。
-old="$HOME/.pi/agent/extensions/herdr-task.js"
-if [ "$(readlink "$old")" = "$PWD/pi/herdr-task.js" ]; then unlink "$old"; fi
-ln -s "$PWD/pi/herdr-task.ts" ~/.pi/agent/extensions/herdr-task.ts
-```
+Pi 收到输入时立即更新侧栏摘要，排队消息也不必等待处理。显示最新一条用户文字消息的首行（最多 48 个字符），没有文字时显示会话名。安装器将 `pi/herdr-task.ts` 软链接到本机 Pi 的 `extensions/`，或复制到选定远端的同名目录（默认 `~/.pi/agent/extensions/`）。远端通过 `hc exec` 传输并校验 SHA-256，不依赖远端仓库。不覆盖其他来源的同名扩展或被手动修改的远端文件。
 
 扩展只在 Herdr 内的交互式 Pi 生效。摘要写入 `gitui.task` 终端标签，连接该核心的客户端均可见，正常退出时清除。
 
