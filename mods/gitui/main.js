@@ -3,6 +3,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { checking, closeOverlay, nextCommand, props, theme } from "herdr";
 import { closeAgent, closeSubagents, paste } from "./address.js";
 import Tabs, { openApp } from "./tabs.js";
+import Changes from "./changes.js";
 import Menu from "./menu.js";
 import { friday } from "./friday.js";
 import SheetSide from "./sheet-side/main.js";
@@ -30,6 +31,7 @@ export default class GitUI extends View {
     const options = props();
     // Render live tabs and focus at the root; retained child views can keep stale selections.
     if (options?.part === "tabs") this.tabs = new Tabs(options, cx);
+    else if (options?.part === "changes") this.changes = new Changes(cx);
     else if (options?.target && (options.tab === "tab" || options.tab === "pane")) this.child = cx.new(Menu, options);
     else if (options?.sidebar === "sheet-side") this.side = new SheetSide(options, cx);
     const list = this.side?.agents;
@@ -50,6 +52,7 @@ export default class GitUI extends View {
 
   render(cx) {
     if (this.tabs) return this.tabs.render(cx);
+    if (this.changes) return this.changes.render(cx);
     if (this.child) return this.child;
     if (this.side) return this.side.render();
     const options = props();

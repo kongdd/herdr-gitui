@@ -422,8 +422,9 @@
                           "id": "changes",
                           "type": "block",
                           "content": {
-                            "mod": "changes",
+                            "mod": "gitui",
                             "props": {
+                              "part": "changes",
                               "bare": true
                             }
                           }

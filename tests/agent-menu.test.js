@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-let popup, terminals, panes, command, hidden, tabs;
+let popup, terminals, panes, command, hidden, tabs, refreshButton, gitStatus;
 const tabSlots = [];
 const calls = [];
 globalThis.host = {
@@ -17,16 +17,18 @@ globalThis.host = {
   spaces: () => [{ active: true, folder: '/project', tabs }],
   exec: (cmd, args) => {
     calls.push([cmd, ...args]);
-    return { code: 0, stdout: '/repo\n' };
+    return { code: 0, stdout: args.includes('status') ? gitStatus : '/repo\n' };
   },
   run: (...args) => calls.push(args),
 };
 const mocks = {
   herdr: `export const { openOverlay, props, theme, closeOverlay, terminals, terminalRows, panes, run, appHome,
     checking, nextCommand, exec, focused, hc, notify, spaces, layout, setShared, shared, keys, window,
-    layoutOptions, settings } = globalThis.host`,
+    layoutOptions, settings, watchFolder } = globalThis.host;
+    export const readTextFile = async () => 'new line\\n';`,
   'gpui-kit': 'export class View {} export const div = globalThis.element, image = div, svg = div, PathBuilder = div, Background = div;',
-  'gpui-base': 'export const h_flex = globalThis.element, v_flex = h_flex, Button = h_flex, ScrollHandle = h_flex;',
+  'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = h_flex, ScrollHandle = h_flex,
+    InputState = h_flex, Input = h_flex, Scrollbar = { vertical: h_flex }, v_virtual_list = h_flex;`,
   './sheet-side/main.js': `export default class {
     render() { return globalThis.host.panes().find(p => p.focused)?.terminal; }
   } export const formatShortcut = () => "";`,
@@ -42,6 +44,7 @@ globalThis.element = () => new Proxy({}, {
     if (key === 'row') return target;
     return value => {
       if (key === 'id' && value.startsWith('tab-slot-')) tabSlots.push(target);
+      if (key === 'id' && value === 'refresh-changes') refreshButton = target;
       target[key] = value;
       return el;
     };
@@ -63,6 +66,27 @@ test('Agents reads live focus on each root render without a hover or timer', () 
 });
 
 const tabContext = { spawn() {}, timer: { every() {}, after() {} }, focus_handle: () => ({ focus() {} }) };
+
+test('Changes refresh scans again before the poll interval and shows new files', async () => {
+  popup = { props: { part: 'changes', bare: true } };
+  gitStatus = '';
+  const tasks = [];
+  const cx = {
+    ...tabContext, notify() {}, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
+    spawn(fn) { tasks.push(fn(cx)); return { is_done: () => false }; },
+  };
+  const view = new GitUI();
+  view.init({}, cx);
+  await Promise.all(tasks);
+  view.render(cx);
+  assert.deepEqual(view.changes.files, []);
+  gitStatus = '?? new.txt\0';
+  refreshButton.on_click({}, cx);
+  await Promise.all(tasks);
+  assert.equal(calls.splice(0).filter(args => args.includes('status')).length, 2);
+  assert.equal(view.changes.files[0].path, 'new.txt');
+  assert.equal(view.changes.files[0].add, 1);
+});
 
 test('Tab strip follows the active space on each root render', () => {
   popup = { props: { part: 'tabs' } };
