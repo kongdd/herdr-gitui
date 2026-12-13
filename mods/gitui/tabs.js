@@ -1,4 +1,4 @@
-import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
+import { div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { githubUrl, location, openProject } from "./repository.js";
 import { inkOn, mix } from "./colors.js";
@@ -11,6 +11,8 @@ import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarM
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 const TAB_HEIGHT = 35;
+const MIN_TAB_WIDTH = 120;
+const TAB_GAP = 4;
 const apps = new Map([["github", "GitHub"], ["explorer", "Explorer"], ["gitui", "GitUI"], ["vscode", "VS Code"], ["zed", "Zed"]]);
 
 export function openApp(id, cx) {
@@ -36,7 +38,17 @@ function label(tab, lead) {
   // clean() would strip a path's leading ~ or /: test the title with only its status glyph gone.
   const path = /^[~/]|^[A-Za-z]:\\/.test((lead.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = live && live !== lead.terminal && live !== prog && !path && !live.includes("@") && live.toLowerCase() !== lead.program.key;
-  return (tab.name === prog || !tab.named) && telling ? live : base;
+  if (!telling || (tab.named && tab.name !== prog)) return base;
+  if (lead.program.key === "pi" && lead.program.icon) return live.replace(/^π\s*[-–—]\s*/i, "") || base;
+  return live;
+}
+
+function tabIcon(lead, size, ink) {
+  const program = lead?.program;
+  if (program?.shell || (!program && lead?.terminal))
+    return svg("mods/gitui/assets/terminal.svg").size(size).flex_none().text_color(ink).opacity(0.8);
+  if (!program?.icon) return null;
+  return (program.tint ? svg(program.icon).text_color(ink) : image(program.icon)).size(size).flex_none();
 }
 
 function waveform(t) {
@@ -58,11 +70,11 @@ function savedPanels() {
   return {};
 }
 
-export default class Tabs extends View {
-  init(_props, cx) {
+export default class Tabs {
+  constructor({ hidden }, cx) {
     // Opened as the popup listing tabs scrolled out of view.
-    if (props()?.hidden) {
-      this.menu = { ids: props().hidden, at: 0, focus: cx.focus_handle(), scroll: ScrollHandle.new() };
+    if (hidden) {
+      this.menu = { ids: hidden, at: 0, focus: cx.focus_handle(), scroll: ScrollHandle.new() };
       this.menu.focus.focus();
       return;
     }
@@ -216,12 +228,12 @@ export default class Tabs extends View {
       })
       .children(tabs.map((tab, i) => {
         const lead = allPanes.find(p => p.tab === tab.id && p.program?.agent) ?? allPanes.find(p => p.tab === tab.id);
-        const program = lead?.program;
+        const icon = tabIcon(lead, 14, t.muted);
         return h_flex().id(`hidden-tab-${tab.id}`).h(31).px(8).gap(9).rounded(7).items_center().flex_none()
           .text_color(t.foreground).when(i === this.menu.at, el => el.bg(t.selected)).hover(s => s.bg(t.hover)).cursor_pointer()
           .on_mouse_down("right", (_, cx) => { cx.stop_propagation(); close(); openTabMenu(tab.id, space.id); })
           .on_click(() => pick(tab))
-          .child(div().size(14).flex_none().when(Boolean(program?.icon), el => el.child(program.tint ? svg(program.icon).size(14).text_color(t.muted) : image(program.icon).size(14))))
+          .when(Boolean(icon), el => el.child(icon))
           .child(div().flex_1().min_w(0).truncate().child(label(tab, lead)))
           .when(tab.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
           .when(tab.status === "blocked" || tab.status === "done", el => el.child(div().size(6).rounded(3).flex_none().bg(t[tab.status])));
@@ -266,8 +278,10 @@ export default class Tabs extends View {
     const speaker = playing ? waveform(t) : svg(`mods/gitui/assets/speaker-${audio ? "on" : "off"}.svg`).size(17);
     const action = audio ? "静音远端 Friday" : "在本机播放远端 Friday";
     const audioLabel = playing ? `正在播放 ${playing} · ${action}` : action;
-    const tabWidth = tabRoom - (panels.length + apps.size + 1) * (toolWidth + 4);
-    const narrowTab = tabWidth < 145;
+    // Reserve both outer gaps so the active tab's curved feet never shift its neighbors.
+    const available = tabRoom - (panels.length + apps.size + 1) * (toolWidth + 4) - (shown.length + 1) * TAB_GAP;
+    const tabWidth = Math.min(200, Math.max(MIN_TAB_WIDTH, Math.floor(available / Math.max(1, shown.length))));
+    const tight = tabWidth < 165;
 
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, icon, label, action, round = false, size = round ? 22 : 28) => div().id(id).size(size).flex_none().flex().items_center().justify_center()
@@ -278,38 +292,42 @@ export default class Tabs extends View {
     const onSheet = allPanes.filter(p => p.tab === selected);
     const sheetColor = (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background ?? null;
     const sheetInk = sheetColor && inkOn(sheetColor);
-    const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78);
-    const foot = side => svg(`mods/gitui/assets/foot-${side}.svg`).size(9).absolute().bottom(0).text_color(sheetColor ?? t.background);
+    const inactiveInk = mix(t.chrome, t.foreground, 0.8);
+    const inactiveBg = mix(t.chrome, t.foreground, 0.055);
+    const hoverBg = mix(t.chrome, t.foreground, 0.11);
+    const foot = side => svg(`mods/gitui/assets/foot-${side}.svg`).size(TAB_GAP).absolute().bottom(0).text_color(sheetColor ?? t.background);
     const item = (c, i) => {
       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
-      const program = lead?.program;
       const name = label(c, lead);
-      const programSheet = c.active && sheetColor;
-      const ink = c.active ? sheetInk ?? t.foreground : t.muted;
-      const squeeze = c.active && narrowTab;
-      const tab = h_flex().id(`tab-${c.id}`).h(TAB_HEIGHT).px(squeeze ? 4 : 13).gap(squeeze ? 4 : 7).rounded_t(9).items_center().flex_none().text_size(12.5)
-        .when(c.active, el => el.bg(sheetColor ?? t.background).font_medium()
-          .when(Number.isFinite(tabWidth), tab => tab.max_w(Math.max(0, tabWidth - (compact ? 0 : 18))).tooltip(name)))
-        .when(!programSheet, el => el.hover(s => s.bg(t.hover)))
-        .text_color(ink)
+      const ink = c.active ? sheetInk ?? t.foreground : inactiveInk;
+      const icon = tabIcon(lead, 16, ink);
+      const bg = c.active ? sheetColor ?? t.background : inactiveBg;
+      const tab = h_flex().id(`tab-${c.id}`).w(tabWidth).h(TAB_HEIGHT).pl(tight ? 8 : 11).pr(7)
+        .gap(tight ? 4 : 7).items_center().flex_none().text_size(12.5).text_color(ink).tooltip(name)
+        .bg(bg)
+        .when(c.active, el => el.rounded_t(10).font_medium())
+        .when(!c.active, el => el.rounded(10).hover(s => s.bg(hoverBg)))
         .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
           if (from && from !== c.id && shown.some(tab => tab.id === from)) run("tab.move", { id: from, index: i + 1 });
-          else run("tab.select", { id: c.id });
+          else if (from === c.id) run("tab.select", { id: c.id });
         })
         .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openTabMenu(c.id, space.id); })
-        .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
-          .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
-        .child(div().min_w(0).max_w(170).truncate().child(name))
-        .when(!squeeze && Boolean(c.zoomed), el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
-        .when(!squeeze && c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-        .when(!squeeze && (c.status === "blocked" || c.status === "done"), el => el.child(div().size(6).rounded(3).bg(t[c.status])))
-        .when(c.active && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(closeInk ?? t.dim).hover(s => s.text_color(ink))
-          .accessibility_label("Close tab").tooltip("Close tab")
-          .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); }).child(svg("mods/pane/close.svg").size(12))));
+        .when(Boolean(icon), el => el.child(icon))
+        .child(div().flex_1().min_w(0).truncate().child(name))
+        .when(Boolean(c.zoomed), el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
+        .when(c.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
+        .when(c.status === "blocked" || c.status === "done", el => el.child(div().size(6).rounded(3).bg(t[c.status])))
+        .child(h_flex().id(`close-${c.id}`).size(20).flex_none().items_center().justify_center()
+          .rounded(10).text_color(mix(bg, ink, c.active ? 0.8 : 0.65))
+          .hover(s => s.bg(mix(bg, ink, 0.14)).text_color(ink)).accessibility_label("Close tab").tooltip("Close tab")
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => { cx.stop_propagation(); run("tab.close", { id: c.id }); })
+          .child(svg("mods/pane/close.svg").size(13)));
       return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
-        .when(c.active && !compact, el => el.px(9))
+        .when(!shown[i - 1]?.active, el => el.pl(TAB_GAP))
+        .when(c.active || i === shown.length - 1, el => el.pr(TAB_GAP))
         // A rename or status dot on this or an earlier tab can push the active one out.
         .on_size_change((size, cx) => {
           this.widths.set(c.id, size.width / settings().zoom);
@@ -317,8 +335,7 @@ export default class Tabs extends View {
           this.measure(cx);
         })
         .child(tab)
-        .when(c.active && !compact, el => el.child(foot("left").left(0)))
-        .when(c.active && !compact, el => el.child(foot("right").right(0)));
+        .when(c.active, el => el.child(foot("left").left(0)).child(foot("right").right(0)));
     };
     this.shown = shown;
     const ids = new Set(shown.map(tab => tab.id));
@@ -372,7 +389,7 @@ export default class Tabs extends View {
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel((e, cx) => { this.wheel(e); this.measure(cx); })
       .when(toggle.inTabs, el => el.child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
-        .child(sidebarButton(t, "Show sidebar"))))
+        .child(sidebarButton(t, "Show sidebar", toggle.dy))))
       .when(hiddenLeft.length > 0, el => el.child(more("left", hiddenLeft)))
       .child(div().relative().flex_initial().min_w(0).h_full()
         .child(h_flex().id("tab-scroll").h_full().items_end().overflow_x_scroll().track_scroll(this.scroll)

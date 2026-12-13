@@ -76,7 +76,7 @@ export default class SheetSide {
     // The window buttons take this row's left side, so the search field sits under them.
     // pt(11): the row's middle meets the tab labels' (46 - 35/2), one line across the top.
     return h_flex().size_full().pt(11).pl(toggle.left).pr(8).gap(3).items_center()
-      .when(!toggle.inTabs, el => el.child(sidebarButton(t, label)))
+      .when(!toggle.inTabs, el => el.child(sidebarButton(t, label, toggle.dy)))
       .when(!narrow && (!mac || window()?.fullscreen), el => el.child(this.search(t, mac, width)));
   }
 

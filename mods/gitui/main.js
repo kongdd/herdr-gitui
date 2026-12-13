@@ -28,9 +28,9 @@ function agentMenu(t, options) {
 export default class GitUI extends View {
   init(_, cx) {
     const options = props();
-    if (options?.part === "tabs") this.child = cx.new(Tabs, options);
+    // Render live tabs and focus at the root; retained child views can keep stale selections.
+    if (options?.part === "tabs") this.tabs = new Tabs(options, cx);
     else if (options?.target && (options.tab === "tab" || options.tab === "pane")) this.child = cx.new(Menu, options);
-    // Read live focus in the root render; retained child views can keep stale agent selection.
     else if (options?.sidebar === "sheet-side") this.side = new SheetSide(options, cx);
     const list = this.side?.agents;
     const toolbar = options?.part === "tabs" && !options.hidden;
@@ -45,10 +45,11 @@ export default class GitUI extends View {
   }
 
   async close() {
-    if (this.child && props()?.part === "tabs" && !props().hidden) await friday.stop();
+    if (this.tabs && !this.tabs.menu) await friday.stop();
   }
 
-  render() {
+  render(cx) {
+    if (this.tabs) return this.tabs.render(cx);
     if (this.child) return this.child;
     if (this.side) return this.side.render();
     const options = props();

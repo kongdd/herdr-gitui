@@ -2,16 +2,19 @@ import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 
-let popup, terminals, panes, command, hidden;
+let popup, terminals, panes, command, hidden, tabs;
+const tabSlots = [];
 const calls = [];
 globalThis.host = {
   openOverlay: options => { popup = options; },
   checking: () => false, focused: () => ({ terminal: 't1' }),
   layout: () => ({ hidden, children: [{ id: 'agents' }] }),
   nextCommand: () => { const key = command; command = null; return key || new Promise(() => {}); },
-  props: () => popup.props, theme: () => ({}), closeOverlay() {},
+  props: () => popup.props, closeOverlay() {},
+  theme: () => ({ background: '#ffffff', chrome: '#eeeeee', foreground: '#000000', muted: '#888888' }),
+  layoutOptions: () => ({}), settings: () => ({ zoom: 1 }), shared() {},
   terminals: () => terminals, panes: () => panes, keys: () => [], window: () => ({}),
-  spaces: () => [{ active: true, folder: '/project' }],
+  spaces: () => [{ active: true, folder: '/project', tabs }],
   exec: (cmd, args) => {
     calls.push([cmd, ...args]);
     return { code: 0, stdout: '/repo\n' };
@@ -37,9 +40,14 @@ registerHooks({ resolve(name, ctx, next) {
 globalThis.element = () => new Proxy({}, {
   get(target, key, el) {
     if (key === 'row') return target;
-    return value => { target[key] = value; return el; };
+    return value => {
+      if (key === 'id' && value.startsWith('tab-slot-')) tabSlots.push(target);
+      target[key] = value;
+      return el;
+    };
   },
 });
+globalThis.element.new = globalThis.element.fill = globalThis.element;
 const { openAddressMenu, paste } = await import('../mods/gitui/address.js');
 const { default: GitUI } = await import('../mods/gitui/main.js');
 const { openTabMenu } = await import('../mods/gitui/menu.js');
@@ -54,8 +62,39 @@ test('Agents reads live focus on each root render without a hover or timer', () 
   assert.equal(view.render(), 'mac/t2');
 });
 
+const tabContext = { spawn() {}, timer: { every() {}, after() {} }, focus_handle: () => ({ focus() {} }) };
+
+test('Tab strip follows the active space on each root render', () => {
+  popup = { props: { part: 'tabs' } };
+  panes = [];
+  const view = new GitUI();
+  view.init({}, tabContext);
+  tabs = [{ id: 'a', active: true }];
+  view.render(tabContext);
+  assert.deepEqual(tabSlots.splice(0).map(slot => slot.id), ['tab-slot-a']);
+  tabs = [{ id: 'b' }, { id: 'c', active: true }];
+  view.render(tabContext);
+  assert.deepEqual(tabSlots.splice(0).map(slot => slot.id), ['tab-slot-b', 'tab-slot-c']);
+});
+
+test('Crowded tabs keep their minimum width and only strip automatic Pi prefixes', () => {
+  popup = { props: { part: 'tabs' } };
+  tabs = [{ id: 'a', active: true }, { id: 'b', named: true, name: 'π - custom' }, { id: 'c' }];
+  panes = tabs.map(({ id }) => ({
+    tab: id, title: 'π - project', program: { key: 'pi', name: 'Pi', agent: true, icon: id === 'c' ? null : 'pi.svg' },
+  }));
+  const view = new GitUI();
+  view.init({}, tabContext);
+  view.render(tabContext).row.on_size_change({ width: 640 }, { notify() {} });
+  tabSlots.length = 0;
+  view.render(tabContext);
+  const rows = tabSlots.splice(0).map(slot => slot.child.row);
+  assert.deepEqual(rows.map(row => row.w), [120, 120, 120]);
+  assert.deepEqual(rows.map(row => row.tooltip), ['project', 'π - custom', 'π - project']);
+});
+
 test('Only the toolbar opens projects, not the tab overflow popup', async () => {
-  const cx = { new() {}, spawn: fn => fn(cx) };
+  const cx = { ...tabContext, spawn: fn => fn(cx) };
   async function launch(id, props = { part: 'tabs' }) {
     popup = { props };
     command = id;

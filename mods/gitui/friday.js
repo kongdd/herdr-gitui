@@ -49,7 +49,7 @@ export class Friday {
     setShared(setting, on);
     if (on) this.start(cx);
     else cx.spawn(() => this.stop());
-    cx.notify(); // The retained tab view does not repaint on setShared alone.
+    cx.notify(); // Repaint the local token change without waiting for shared settings.
     notify({ title: "Friday", body: on ? "已开启远端语音 · 本机播放" : "远端语音已静音", timeout: 1800 });
   }
 
