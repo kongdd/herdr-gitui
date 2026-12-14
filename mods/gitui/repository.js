@@ -7,7 +7,11 @@ export function location(space, focus, panes, platform = "macos") {
 }
 
 function output(result) {
-  if (result.code !== 0) throw new Error(result.stderr.trim() || "Command failed");
+  if (result.code !== 0) {
+    const error = new Error(result.stderr.trim() || "Command failed");
+    error.code = result.code;
+    throw error;
+  }
   return result.stdout;
 }
 
@@ -79,7 +83,16 @@ async function sshTarget(on, hc) {
 
 const encodePath = path => path.split("/").map(encodeURIComponent).join("/");
 
-export async function openVscodeFile({ on, folder, path, line = 1, column }, exec, hc) {
+async function runCode(exec, ...args) {
+  const launch = 'if command -v code >/dev/null; then exec code "$@"; fi\n'
+    + 'exec "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" "$@"';
+  output(await exec("sh", ["-c", launch, "code", ...args], { timeout: 10000 }));
+  return true;
+}
+
+export async function openVscodeFile({ on, folder, path, line, column }, exec, hc) {
+  const position = `:${line ?? 1}${column ? ":" + column : ""}`;
+  if (!on) return line ? runCode(exec, "--goto", path + position) : runCode(exec, path);
   const host = await sshTarget(on, hc);
   if (!host) return false;
   if ([path, folder].some(p => p?.startsWith("~/"))) {
@@ -96,13 +109,9 @@ export async function openVscodeFile({ on, folder, path, line = 1, column }, exe
     // A Space can still be opened without Git.
   }
   const base = `vscode-remote://ssh-remote+${authority(host)}`;
-  const file = `${base}${encodePath(path)}:${line}${column ? ":" + column : ""}`;
+  const file = base + encodePath(path) + position;
   // Submit both in one request so Code finds or opens the exact folder window before opening the file.
-  const launch = 'if command -v code >/dev/null; then exec code "$@"; fi\n'
-    + 'exec "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" "$@"';
-  output(await exec("sh", ["-c", launch, "code", "--folder-uri", base + encodePath(folder), "--file-uri", file, "--goto"],
-    { timeout: 10000 }));
-  return true;
+  return runCode(exec, "--folder-uri", base + encodePath(folder), "--file-uri", file, "--goto");
 }
 
 export async function openProject(app, { cwd, on, platform = "macos" }, exec, hc, launcher) {

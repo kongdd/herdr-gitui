@@ -58,11 +58,11 @@ Pi 收到输入时立即更新侧栏摘要，排队消息也不必等待处理�
 
 扩展只在 Herdr 内的交互式 Pi 生效。摘要写入 `gitui.task` 终端标签，连接该核心的客户端均可见，正常退出时清除。
 
-## 打开远端文件链接
+## 打开文件链接
 
-在 macOS 上，按住 **⌘** 点击远端终端或 Pi 回复中的文件链接。PDF 和常见图片用「预览」打开，SVG 先生成静态 PNG 预览，Word、Excel、PowerPoint 文件用本机默认应用打开。本地文件与网页链接沿用 Herdr 原有行为。
+在 macOS 上，按住 **⌘** 点击终端或 Pi 回复中的文件链接，除图片和 PDF 外，默认用 VS Code 打开。普通路径也能定位行列，如 `paper/code/queries_48.jl#L15`、`./src/main.R:12:3`，无需 `vscode://`。本地图片和 PDF 沿用系统默认应用，远端图片和 PDF 用「预览」打开，远端 SVG 先生成静态 PNG 预览。目录不由插件接管；找不到 VS Code 时，本地文件交回 Herdr 打开。
 
-Typst（`.typ`）和 Markdown（`.md`、`.markdown`）用 VS Code Remote SSH 打开远端原文件：先打开或聚焦该 Space 的 Git 根目录（非 Git 项目用 Space 目录），再打开文件并跳到链接指定的行列。非直连机器则用 VS Code 打开本地副本。
+其他远端文件用 VS Code Remote SSH 打开原文件：先打开或聚焦该 Space 的 Git 根目录（非 Git 项目用 Space 目录），再跳到指定行列。非直连机器则用 VS Code 打开本地副本，同样保留行列定位。
 
 推荐 Pi 使用 `[报告](file:///绝对路径/报告.pdf)`，也可点击 Herdr 识别的路径，如 `./docs/报告.md:12`。相对路径以被点击终端的工作目录为准，裸文件名请加 `./`。
 

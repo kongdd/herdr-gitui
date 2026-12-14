@@ -19,8 +19,14 @@ globalThis.host = {
     return { code: 0, stdout: args[0] === 'exec' ? '/home/user' : JSON.stringify({ machines }) };
   },
   exec(cmd, args, options) {
+    if (cmd === 'test' || (cmd === 'sh' && options.on)) {
+      const path = args.at(-1);
+      const directory = options.on ? path === '/remote project/./src' || path === 'src' : path === '/directory';
+      return { code: directory ? 1 : 0 };
+    }
     calls.push([cmd, ...args, ...(cmd === 'git' ? [options.on] : [])]);
     if (cmd === 'git') return args[1] === '/worktree/docs' ? { code: 0, stdout: '/worktree\n' } : { code: 1 };
+    if (cmd === 'sh' && args.includes('/no-code.R')) return { code: 127, stderr: 'code: not found' };
     return args.includes('offline') ? { code: 1, stderr: 'offline' } : { code: 0, stdout: '/cached/file' };
   },
 };
@@ -33,11 +39,44 @@ const click = (raw, machine = 'mac', kind = 'file') => handleLink({
   link: { kind, raw, path: null }, source: { machine, cwd: '/remote project' },
 });
 
+test('local files default to VS Code except images and PDFs; directories pass through', async () => {
+  const { link_handlers } = JSON.parse(readFileSync(join(root, 'mods/gitui/mod.json'), 'utf8'));
+  const matches = path => link_handlers.some(({ kind, pattern }) =>
+    kind === 'file' && new RegExp(pattern).test(path));
+  const cwd = '/repo with spaces/paper/code';
+  const source = { machine: null, cwd: '/repo with spaces' };
+  for (const [name, suffix, line, column] of [
+    ['queries_48.jl', '#L15', 15], ['queries_48.R', ''],
+    ['combinations.jl', '#L112', 112], ['combinations.jl', '#L84', 84],
+    ['示例 #1.rs', ':12:3', 12, 3], ['Makefile', ''], ['.env', ''],
+    ['report.docx', ''], ['archive.zip', ''], ['data.unknown', ''],
+  ]) {
+    const path = `${cwd}/${name}`;
+    const raw = `paper/code/${name}${suffix}`;
+    assert.ok(matches(path));
+    assert.equal(await handleLink({ link: { kind: 'file', raw, path, line, column }, source }), 'handled');
+    const args = line ? ['--goto', `${path}:${line}${column ? ':' + column : ''}`] : [path];
+    assert.deepEqual(calls.shift().slice(3), ['code', ...args]);
+  }
+  for (const path of ['/a.PDF', '/a.jpg', '/a.svg', '/a.HEIF', '/a.JP2', '/a.cr3', '/directory', null]) {
+    const link = { kind: 'file', raw: path ?? 'missing.jl', path };
+    assert.equal(await handleLink({ link, source }), 'pass');
+  }
+  assert.equal(calls.length, 0);
+});
+
+test('a missing VS Code launcher lets Herdr open the local file', async () => {
+  const link = { kind: 'file', raw: './no-code.R', path: '/no-code.R' };
+  assert.equal(await handleLink({ link, source: { machine: null } }), 'pass');
+  assert.deepEqual(calls.shift().slice(3), ['code', link.path]);
+});
+
 test('remote links use the clicked pane, not local files, other hosts or web links', async () => {
+  assert.equal(await click('./src'), 'pass');
+  assert.equal(await click('~/src', 'relay'), 'pass');
   assert.equal(await click('/a.pdf', null), 'pass');
   assert.equal(await click('https://example.org/a.pdf', 'mac', 'url'), 'pass');
   assert.equal(await click('file://another/a.pdf'), 'pass');
-  assert.equal(await click('/a.sh'), 'pass');
   assert.equal(calls.length, 0);
   const script = '/herdr/mods/gitui/remote-file.mjs';
   assert.equal(await click('file:///tmp/%E5%9B%BE%201.PDF#page=2'), 'handled');
@@ -45,26 +84,29 @@ test('remote links use the clicked pane, not local files, other hosts or web lin
   await click('file:///tmp/%E5%9B%BE.SVG');
   await click('/tmp/100%20.pdf');
   await click('./report%FF.pdf');
-  await click('~/report.xlsx');
+  await click('/photo.jp2');
   assert.deepEqual(calls.splice(0), [
     ['node', script, 'mac', '/tmp/图 1.PDF'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
     ['node', script, 'mac', '/remote project/./results/验证图.png'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
     ['node', script, 'mac', '/tmp/图.SVG'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
     ['node', script, 'mac', '/tmp/100%20.pdf'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
     ['node', script, 'mac', '/remote project/./report%FF.pdf'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
-    ['node', script, 'mac', '~/report.xlsx'], ['/usr/bin/open', '/cached/file'],
+    ['node', script, 'mac', '/photo.jp2'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
   ]);
   assert.equal(await click('/a.pdf', 'offline'), 'handled');
   assert.equal(notices.at(-1).level, 'error');
   assert.equal(calls.splice(0).length, 1);
 });
 
-test('Typst and Markdown open in the clicked worktree, with a notified copy for via machines', async () => {
+test('remote files open in the clicked worktree, with a notified copy for via machines', async () => {
   const prefix = 'vscode-remote://ssh-remote+work';
   assert.equal(await click('file:///docs/论文%201.typ'), 'handled');
   await handleLink({ link: { kind: 'file', raw: 'docs/README.md:12:3', line: 12, column: 3 },
     source: { machine: 'mac', space: 'clicked', cwd: '/worktree/src' } });
   await click('~/notes.markdown');
+  await click('~/report.xlsx');
+  await handleLink({ link: { kind: 'file', raw: 'paper/code/queries_48.jl#L15', line: 15 },
+    source: { machine: 'mac', space: 'clicked', cwd: '/worktree' } });
   const opened = (folder, file) => ['code', '--folder-uri', prefix + folder, '--file-uri', prefix + file, '--goto'];
   assert.deepEqual(calls.splice(0).map(args => args[0] === 'sh' ? args.slice(3) : args), [
     ['git', '-C', '/remote project', 'rev-parse', '--show-toplevel', 'mac'],
@@ -73,11 +115,15 @@ test('Typst and Markdown open in the clicked worktree, with a notified copy for 
     opened('/worktree', '/worktree/src/docs/README.md:12:3'),
     ['git', '-C', '/remote project', 'rev-parse', '--show-toplevel', 'mac'],
     opened('/remote%20project', '/home/user/notes.markdown:1'),
+    ['git', '-C', '/remote project', 'rev-parse', '--show-toplevel', 'mac'],
+    opened('/remote%20project', '/home/user/report.xlsx:1'),
+    ['git', '-C', '/worktree/docs', 'rev-parse', '--show-toplevel', 'mac'],
+    opened('/worktree', '/worktree/paper/code/queries_48.jl:15'),
   ]);
-  await click('/notes.MD', 'relay');
-  assert.deepEqual(calls.splice(0), [
-    ['node', '/herdr/mods/gitui/remote-file.mjs', 'relay', '/notes.MD'], ['/usr/bin/open', '-a', 'Visual Studio Code', '/cached/file'],
-  ]);
+  await handleLink({ link: { kind: 'file', raw: './test.R:84:3', line: 84, column: 3 },
+    source: { machine: 'relay', cwd: '/repo' } });
+  assert.deepEqual(calls.shift(), ['node', '/herdr/mods/gitui/remote-file.mjs', 'relay', '/repo/./test.R']);
+  assert.deepEqual(calls.shift().slice(3), ['code', '--goto', '/cached/file:84:3']);
   assert.match(notices.at(-1).body, /本地副本/);
 });
 
