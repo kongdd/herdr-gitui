@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 const [machine, path] = process.argv.slice(2);
 const hash = data => createHash('sha256').update(data).digest('hex');
@@ -68,8 +68,25 @@ function download() {
   }
 }
 
+function preview(file) {
+  if (!/\.svg$/i.test(file)) return file;
+  // Render an image instead of loading a remote SVG as an active browser document.
+  const png = file + '.png';
+  if (existsSync(png)) return png;
+  const temp = join(dirname(file), randomUUID() + '.png');
+  try {
+    const timeout = deadline - Date.now();
+    if (timeout <= 0) throw Error('生成预览超时');
+    execFileSync('/usr/bin/sips', ['-Z', '4096', '-s', 'format', 'png', file, '--out', temp], { timeout });
+    renameSync(temp, png);
+    return png;
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
 try {
-  console.log(download());
+  console.log(preview(download()));
 } catch (error) {
   console.error(error.code === 'ETIMEDOUT' ? '下载超时' : error.stderr?.toString().trim() || error.message);
   process.exitCode = 1;

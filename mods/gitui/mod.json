@@ -2,6 +2,6 @@
   "place": "none",
   "overlay": { "width": 250, "height": 267 },
   "link_handlers": [
-    { "kind": "file", "pattern": "(?i)\\.(typ|md|markdown|pdf|png|jpe?g|gif|webp|bmp|tiff?|heic|avif|docx?|xlsx?|pptx?)$" }
+    { "kind": "file", "pattern": "(?i)\\.(typ|md|markdown|pdf|svg|png|jpe?g|gif|webp|bmp|tiff?|heic|avif|docx?|xlsx?|pptx?)$" }
   ]
 }

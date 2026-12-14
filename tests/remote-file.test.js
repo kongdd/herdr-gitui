@@ -10,18 +10,23 @@ const root = resolve(import.meta.dirname, '..');
 const calls = [], notices = [];
 globalThis.host = {
   appHome: () => '/herdr', notify: message => notices.push(message),
+  spaces: () => [
+    { id: 'active', active: true, machine: 'mac', folder: '/wrong space' },
+    { id: 'clicked', machine: 'mac', folder: '/worktree/docs' },
+  ],
   hc(args) {
     const machines = [{ name: 'mac', target: 'work' }, { name: 'relay', via: true, target: 'relay' }];
     return { code: 0, stdout: args[0] === 'exec' ? '/home/user' : JSON.stringify({ machines }) };
   },
-  exec(cmd, args) {
-    calls.push([cmd, ...args]);
+  exec(cmd, args, options) {
+    calls.push([cmd, ...args, ...(cmd === 'git' ? [options.on] : [])]);
+    if (cmd === 'git') return args[1] === '/worktree/docs' ? { code: 0, stdout: '/worktree\n' } : { code: 1 };
     return args.includes('offline') ? { code: 1, stderr: 'offline' } : { code: 0, stdout: '/cached/file' };
   },
 };
 registerHooks({ resolve(name, ctx, next) {
   if (name !== 'herdr') return next(name, ctx);
-  return { url: 'data:text/javascript,export const {appHome,exec,hc,notify}=globalThis.host', shortCircuit: true };
+  return { url: 'data:text/javascript,export const {appHome,exec,hc,notify,spaces}=globalThis.host', shortCircuit: true };
 } });
 const { handleLink } = await import('../mods/gitui/link.js');
 const click = (raw, machine = 'mac', kind = 'file') => handleLink({
@@ -37,12 +42,14 @@ test('remote links use the clicked pane, not local files, other hosts or web lin
   const script = '/herdr/mods/gitui/remote-file.mjs';
   assert.equal(await click('file:///tmp/%E5%9B%BE%201.PDF#page=2'), 'handled');
   await click('./results/验证图.png');
+  await click('file:///tmp/%E5%9B%BE.SVG');
   await click('/tmp/100%20.pdf');
   await click('./report%FF.pdf');
   await click('~/report.xlsx');
   assert.deepEqual(calls.splice(0), [
     ['node', script, 'mac', '/tmp/图 1.PDF'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
     ['node', script, 'mac', '/remote project/./results/验证图.png'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
+    ['node', script, 'mac', '/tmp/图.SVG'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
     ['node', script, 'mac', '/tmp/100%20.pdf'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
     ['node', script, 'mac', '/remote project/./report%FF.pdf'], ['/usr/bin/open', '-a', 'Preview', '/cached/file'],
     ['node', script, 'mac', '~/report.xlsx'], ['/usr/bin/open', '/cached/file'],
@@ -52,21 +59,24 @@ test('remote links use the clicked pane, not local files, other hosts or web lin
   assert.equal(calls.splice(0).length, 1);
 });
 
-test('Typst and Markdown open as remote files, with a notified copy for via machines', async () => {
-  const prefix = 'vscode://vscode-remote/ssh-remote+work';
-  const editor = file => ['/usr/bin/open', '-a', 'Visual Studio Code', file];
+test('Typst and Markdown open in the clicked worktree, with a notified copy for via machines', async () => {
+  const prefix = 'vscode-remote://ssh-remote+work';
   assert.equal(await click('file:///docs/论文%201.typ'), 'handled');
   await handleLink({ link: { kind: 'file', raw: 'docs/README.md:12:3', line: 12, column: 3 },
-    source: { machine: 'mac', cwd: '/remote project' } });
+    source: { machine: 'mac', space: 'clicked', cwd: '/worktree/src' } });
   await click('~/notes.markdown');
-  assert.deepEqual(calls.splice(0), [
-    editor(`${prefix}/docs/${encodeURIComponent('论文 1.typ')}:1`),
-    editor(`${prefix}/remote%20project/docs/README.md:12:3`),
-    editor(`${prefix}/home/user/notes.markdown:1`),
+  const opened = (folder, file) => ['code', '--folder-uri', prefix + folder, '--file-uri', prefix + file, '--goto'];
+  assert.deepEqual(calls.splice(0).map(args => args[0] === 'sh' ? args.slice(3) : args), [
+    ['git', '-C', '/remote project', 'rev-parse', '--show-toplevel', 'mac'],
+    opened('/remote%20project', `/docs/${encodeURIComponent('论文 1.typ')}:1`),
+    ['git', '-C', '/worktree/docs', 'rev-parse', '--show-toplevel', 'mac'],
+    opened('/worktree', '/worktree/src/docs/README.md:12:3'),
+    ['git', '-C', '/remote project', 'rev-parse', '--show-toplevel', 'mac'],
+    opened('/remote%20project', '/home/user/notes.markdown:1'),
   ]);
   await click('/notes.MD', 'relay');
   assert.deepEqual(calls.splice(0), [
-    ['node', '/herdr/mods/gitui/remote-file.mjs', 'relay', '/notes.MD'], editor('/cached/file'),
+    ['node', '/herdr/mods/gitui/remote-file.mjs', 'relay', '/notes.MD'], ['/usr/bin/open', '-a', 'Visual Studio Code', '/cached/file'],
   ]);
   assert.match(notices.at(-1).body, /本地副本/);
 });
@@ -114,4 +124,13 @@ exec "$@"
     assert.equal(run('one', {}, filename), empty);
   }
   assert.equal(readFileSync(join(home, 'chunks'), 'utf8'), chunks);
+
+  if (process.platform === 'darwin') {
+    const svg = '图表.svg';
+    writeFileSync(join(home, svg), readFileSync(join(root, 'mods/gitui/assets/terminal.svg')));
+    const png = run('one', {}, svg);
+    assert.ok(png.endsWith('.svg.png'));
+    assert.equal(readFileSync(png).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    assert.equal(run('one', {}, svg), png);
+  }
 });

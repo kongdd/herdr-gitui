@@ -60,11 +60,13 @@ Pi 收到输入时立即更新侧栏摘要，排队消息也不必等待处理�
 
 ## 打开远端文件链接
 
-在 macOS 上，按住 **⌘** 点击远端终端或 Pi 回复中的文件链接。PDF 和常见图片用「预览」打开，Word、Excel、PowerPoint 文件用本机默认应用打开。本地文件与网页链接沿用 Herdr 原有行为。
+在 macOS 上，按住 **⌘** 点击远端终端或 Pi 回复中的文件链接。PDF 和常见图片用「预览」打开，SVG 先生成静态 PNG 预览，Word、Excel、PowerPoint 文件用本机默认应用打开。本地文件与网页链接沿用 Herdr 原有行为。
 
-Typst（`.typ`）和 Markdown（`.md`、`.markdown`）优先使用 VS Code Remote SSH 打开远端原文件。非直连机器则用 VS Code 打开本地副本。
+Typst（`.typ`）和 Markdown（`.md`、`.markdown`）用 VS Code Remote SSH 打开远端原文件：先打开或聚焦该 Space 的 Git 根目录（非 Git 项目用 Space 目录），再打开文件并跳到链接指定的行列。非直连机器则用 VS Code 打开本地副本。
 
 推荐 Pi 使用 `[报告](file:///绝对路径/报告.pdf)`，也可点击 Herdr 识别的路径，如 `./docs/报告.md:12`。相对路径以被点击终端的工作目录为准，裸文件名请加 `./`。
+
+手动验收：在直连 SSH 的 Space 中，从远端 Pi ⌘ 点击 `./docs/报告.md:12:3`，确认 VS Code 打开项目并定位到第 12 行第 3 列。切到另一个 VS Code 窗口后，再从同一 Space ⌘ 点击另一个 `.md` 或 `.typ` 链接，确认回到原项目窗口且不新增窗口。
 
 需要本地副本时通过 `hc` 分块下载，单文件上限 64 MiB，传输限时 25 秒。远端需有 `sh`、`dd` 和 `sha256sum` 或 `shasum`，无需安装 Pi 扩展。
 

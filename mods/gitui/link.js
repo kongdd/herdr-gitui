@@ -1,5 +1,5 @@
-import { appHome, exec, hc, notify } from "herdr";
-import { vscodeFileUrl } from "./repository.js";
+import { appHome, exec, hc, notify, spaces } from "herdr";
+import { openVscodeFile } from "./repository.js";
 
 // Herdr leaves link.path null for remote terminals. Only the clicked pane owns the path.
 function remotePath(raw, { machine, cwd }) {
@@ -28,12 +28,11 @@ export async function handleLink({ link, source }) {
     const text = /\.(typ|md|markdown)$/i.test(path);
     const office = /\.(docx?|xlsx?|pptx?)$/i.test(path);
     if (text) {
-      const url = await vscodeFileUrl(source.machine, path, link, hc);
-      if (url) {
-        await open(url, "Visual Studio Code");
+      const space = spaces().find(s => s.id === source.space && s.machine === source.machine);
+      const { line, column } = link;
+      if (await openVscodeFile({ on: source.machine, folder: space?.folder || source.cwd, path, line, column }, exec, hc))
         return "handled";
-      }
-    } else if (!office && !/\.(pdf|png|jpe?g|gif|webp|bmp|tiff?|heic|avif)$/i.test(path)) return "pass";
+    } else if (!office && !/\.(pdf|svg|png|jpe?g|gif|webp|bmp|tiff?|heic|avif)$/i.test(path)) return "pass";
     const name = path.split("/").pop();
     notify({ title: source.machine, body: `正在获取 ${name}…`, timeout: 1500 });
     const script = `${appHome()}/mods/gitui/remote-file.mjs`;

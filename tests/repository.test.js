@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { githubUrl, location, openProject, pushBranch } from '../mods/gitui/repository.js';
+import { githubUrl, location, openProject, openVscodeFile, pushBranch } from '../mods/gitui/repository.js';
 
 test('push only the displayed branch to its tracked upstream and reject stale clicks', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'space push-'));
@@ -108,6 +108,33 @@ test('Explorer opens the SSH target and never sends its URL to Finder', async ()
     assert.deepEqual(calls[0], ['-a', 'Explorer', 'ssh://me@work/repo%20a/%231%25']);
     assert.deepEqual(calls.slice(1), code ? [['-a', 'Finder']] : []);
   }
+});
+
+test('two remote file opens launch Code with the same Git root and both file positions', async t => {
+  const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'space code-')));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const project = join(tmp, 'work #1');
+  const docs = join(project, 'docs');
+  mkdirSync(docs, { recursive: true });
+  execFileSync('git', ['init', '-q', project]);
+  const log = join(tmp, 'argv');
+  writeFileSync(join(tmp, 'code'), '#!/bin/sh\nprintf "%s\\0" "$@" >> "$CODE_LOG"\n', { mode: 0o700 });
+  const env = { ...process.env, PATH: `${tmp}:${process.env.PATH}`, CODE_LOG: log };
+  const hc = () => ({ code: 0, stdout: JSON.stringify({ machines: [{ name: 'mac', target: 'work' }] }) });
+  const exec = (cmd, args, { on }) => {
+    assert.equal(on, cmd === 'git' ? 'mac' : undefined);
+    return { code: 0, stdout: execFileSync(cmd, args, { env, encoding: 'utf8' }) };
+  };
+  for (const [folder, name, line, column] of [[docs, '100%20.md', 7, 3], [project, '图.typ', 12, 2]]) {
+    const path = join(docs, name);
+    writeFileSync(path, '');
+    assert.equal(await openVscodeFile({ on: 'mac', folder, path, line, column }, exec, hc), true);
+  }
+  const uri = `vscode-remote://ssh-remote+work${tmp.split('/').map(encodeURIComponent).join('/')}/work%20%231`;
+  assert.deepEqual(readFileSync(log, 'utf8').split('\0'), [
+    '--folder-uri', uri, '--file-uri', `${uri}/docs/100%2520.md:7:3`, '--goto',
+    '--folder-uri', uri, '--file-uri', `${uri}/docs/%E5%9B%BE.typ:12:2`, '--goto', '',
+  ]);
 });
 
 test('Windows and Linux use local launchers for the same four toolbar actions', async () => {

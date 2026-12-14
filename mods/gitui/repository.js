@@ -79,16 +79,30 @@ async function sshTarget(on, hc) {
 
 const encodePath = path => path.split("/").map(encodeURIComponent).join("/");
 
-export async function vscodeFileUrl(on, path, { line = 1, column }, hc) {
+export async function openVscodeFile({ on, folder, path, line = 1, column }, exec, hc) {
   const host = await sshTarget(on, hc);
-  if (!host) return null;
-  if (path.startsWith("~/")) {
+  if (!host) return false;
+  if ([path, folder].some(p => p?.startsWith("~/"))) {
     const home = output(await hc(["exec", "--on", on, "--", "sh", "-c", 'printf %s "$HOME"']));
-    path = home + path.slice(1);
+    if (path.startsWith("~/")) path = home + path.slice(1);
+    if (folder?.startsWith("~/")) folder = home + folder.slice(1);
   }
   if (!path.startsWith("/")) throw new Error("SSH requires an absolute Unix path");
-  // VS Code treats remote protocol URLs without a line suffix as folders.
-  return `vscode://vscode-remote/ssh-remote+${authority(host)}${encodePath(path)}:${line}${column ? ":" + column : ""}`;
+  if (!folder?.startsWith("/")) folder = path.slice(0, path.lastIndexOf("/")) || "/";
+  try {
+    const root = await exec("git", ["-C", folder, "rev-parse", "--show-toplevel"], { on, timeout: 4000 });
+    if (root.code === 0 && root.stdout.startsWith("/")) folder = root.stdout.replace(/\r?\n$/, "");
+  } catch {
+    // A Space can still be opened without Git.
+  }
+  const base = `vscode-remote://ssh-remote+${authority(host)}`;
+  const file = `${base}${encodePath(path)}:${line}${column ? ":" + column : ""}`;
+  // Submit both in one request so Code finds or opens the exact folder window before opening the file.
+  const launch = 'if command -v code >/dev/null; then exec code "$@"; fi\n'
+    + 'exec "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" "$@"';
+  output(await exec("sh", ["-c", launch, "code", "--folder-uri", base + encodePath(folder), "--file-uri", file, "--goto"],
+    { timeout: 10000 }));
+  return true;
 }
 
 export async function openProject(app, { cwd, on, platform = "macos" }, exec, hc, launcher) {
