@@ -92,23 +92,19 @@ async function runCode(exec, ...args) {
 
 export async function openVscodeFile({ on, folder, path, line, column }, exec, hc) {
   const position = `:${line ?? 1}${column ? ":" + column : ""}`;
-  if (!on) return line ? runCode(exec, "--goto", path + position) : runCode(exec, path);
-  const host = await sshTarget(on, hc);
-  if (!host) return false;
-  if ([path, folder].some(p => p?.startsWith("~/"))) {
+  const host = on && await sshTarget(on, hc);
+  if (on && !host) return false;
+  if (on && [path, folder].some(p => p?.startsWith("~/"))) {
     const home = output(await hc(["exec", "--on", on, "--", "sh", "-c", 'printf %s "$HOME"']));
     if (path.startsWith("~/")) path = home + path.slice(1);
     if (folder?.startsWith("~/")) folder = home + folder.slice(1);
   }
-  if (!path.startsWith("/")) throw new Error("SSH requires an absolute Unix path");
-  if (!folder?.startsWith("/")) folder = path.slice(0, path.lastIndexOf("/")) || "/";
-  try {
-    const root = await exec("git", ["-C", folder, "rev-parse", "--show-toplevel"], { on, timeout: 4000 });
-    if (root.code === 0 && root.stdout.startsWith("/")) folder = root.stdout.replace(/\r?\n$/, "");
-  } catch {
-    // A Space can still be opened without Git.
+  if (on && !path.startsWith("/")) throw new Error("SSH requires an absolute Unix path");
+  if (!folder?.startsWith("/")) {
+    if (!on) return line ? runCode(exec, "--goto", path + position) : runCode(exec, path);
+    folder = path.slice(0, path.lastIndexOf("/")) || "/";
   }
-  const base = `vscode-remote://ssh-remote+${authority(host)}`;
+  const base = on ? `vscode-remote://ssh-remote+${authority(host)}` : "file://";
   const file = base + encodePath(path) + position;
   // Submit both in one request so Code finds or opens the exact folder window before opening the file.
   return runCode(exec, "--folder-uri", base + encodePath(folder), "--file-uri", file, "--goto");

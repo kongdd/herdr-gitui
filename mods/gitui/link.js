@@ -1,4 +1,4 @@
-import { appHome, exec, hc, notify, spaces } from "herdr";
+import { appHome, exec, hc, notify } from "herdr";
 import { openVscodeFile } from "./repository.js";
 
 const previewTypes = new Set(`
@@ -40,8 +40,7 @@ export async function handleLink({ link, source }) {
     if (!await isFile(path, source.machine)) return "pass";
     const { line, column } = link;
     if (!preview) {
-      const space = source.machine && spaces().find(s => s.id === source.space && s.machine === source.machine);
-      if (await openVscodeFile({ on: source.machine, folder: space?.folder || source.cwd, path, line, column }, exec, hc))
+      if (await openVscodeFile({ on: source.machine, folder: source.cwd, path, line, column }, exec, hc))
         return "handled";
     }
     const name = path.split("/").pop();

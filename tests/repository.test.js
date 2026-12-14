@@ -110,30 +110,33 @@ test('Explorer opens the SSH target and never sends its URL to Finder', async ()
   }
 });
 
-test('two remote file opens launch Code with the same Git root and both file positions', async t => {
+test('local and remote links use the terminal folder without querying Git', async t => {
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), 'space code-')));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const project = join(tmp, 'work #1');
   const docs = join(project, 'docs');
   mkdirSync(docs, { recursive: true });
-  execFileSync('git', ['init', '-q', project]);
   const log = join(tmp, 'argv');
   writeFileSync(join(tmp, 'code'), '#!/bin/sh\nprintf "%s\\0" "$@" >> "$CODE_LOG"\n', { mode: 0o700 });
   const env = { ...process.env, PATH: `${tmp}:${process.env.PATH}`, CODE_LOG: log };
   const hc = () => ({ code: 0, stdout: JSON.stringify({ machines: [{ name: 'mac', target: 'work' }] }) });
   const exec = (cmd, args, { on }) => {
-    assert.equal(on, cmd === 'git' ? 'mac' : undefined);
+    assert.equal(cmd, 'sh');
+    assert.equal(on, undefined);
     return { code: 0, stdout: execFileSync(cmd, args, { env, encoding: 'utf8' }) };
   };
-  for (const [folder, name, line, column] of [[docs, '100%20.md', 7, 3], [project, '图.typ', 12, 2]]) {
+  for (const [on, name, line, column] of [['mac', '100%20.md', 7, 3], ['mac', '图.typ', 12, 2], [undefined, '图.typ', 4, 1]]) {
     const path = join(docs, name);
     writeFileSync(path, '');
-    assert.equal(await openVscodeFile({ on: 'mac', folder, path, line, column }, exec, hc), true);
+    assert.equal(await openVscodeFile({ on, folder: project, path, line, column }, exec, hc), true);
   }
-  const uri = `vscode-remote://ssh-remote+work${tmp.split('/').map(encodeURIComponent).join('/')}/work%20%231`;
+  const encoded = project.split('/').map(encodeURIComponent).join('/');
+  const uri = `vscode-remote://ssh-remote+work${encoded}`;
+  const local = `file://${encoded}`;
   assert.deepEqual(readFileSync(log, 'utf8').split('\0'), [
     '--folder-uri', uri, '--file-uri', `${uri}/docs/100%2520.md:7:3`, '--goto',
-    '--folder-uri', uri, '--file-uri', `${uri}/docs/%E5%9B%BE.typ:12:2`, '--goto', '',
+    '--folder-uri', uri, '--file-uri', `${uri}/docs/%E5%9B%BE.typ:12:2`, '--goto',
+    '--folder-uri', local, '--file-uri', `${local}/docs/%E5%9B%BE.typ:4:1`, '--goto', '',
   ]);
 });
 

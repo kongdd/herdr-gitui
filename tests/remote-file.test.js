@@ -10,10 +10,6 @@ const root = resolve(import.meta.dirname, '..');
 const calls = [], notices = [];
 globalThis.host = {
   appHome: () => '/herdr', notify: message => notices.push(message),
-  spaces: () => [
-    { id: 'active', active: true, machine: 'mac', folder: '/wrong space' },
-    { id: 'clicked', machine: 'mac', folder: '/worktree/docs' },
-  ],
   hc(args) {
     const machines = [{ name: 'mac', target: 'work' }, { name: 'relay', via: true, target: 'relay' }];
     return { code: 0, stdout: args[0] === 'exec' ? '/home/user' : JSON.stringify({ machines }) };
@@ -24,15 +20,14 @@ globalThis.host = {
       const directory = options.on ? path === '/remote project/./src' || path === 'src' : path === '/directory';
       return { code: directory ? 1 : 0 };
     }
-    calls.push([cmd, ...args, ...(cmd === 'git' ? [options.on] : [])]);
-    if (cmd === 'git') return args[1] === '/worktree/docs' ? { code: 0, stdout: '/worktree\n' } : { code: 1 };
+    calls.push([cmd, ...args]);
     if (cmd === 'sh' && args.includes('/no-code.R')) return { code: 127, stderr: 'code: not found' };
     return args.includes('offline') ? { code: 1, stderr: 'offline' } : { code: 0, stdout: '/cached/file' };
   },
 };
 registerHooks({ resolve(name, ctx, next) {
   if (name !== 'herdr') return next(name, ctx);
-  return { url: 'data:text/javascript,export const {appHome,exec,hc,notify,spaces}=globalThis.host', shortCircuit: true };
+  return { url: 'data:text/javascript,export const {appHome,exec,hc,notify}=globalThis.host', shortCircuit: true };
 } });
 const { handleLink } = await import('../mods/gitui/link.js');
 const click = (raw, machine = 'mac', kind = 'file') => handleLink({
@@ -55,8 +50,11 @@ test('local files default to VS Code except images and PDFs; directories pass th
     const raw = `paper/code/${name}${suffix}`;
     assert.ok(matches(path));
     assert.equal(await handleLink({ link: { kind: 'file', raw, path, line, column }, source }), 'handled');
-    const args = line ? ['--goto', `${path}:${line}${column ? ':' + column : ''}`] : [path];
-    assert.deepEqual(calls.shift().slice(3), ['code', ...args]);
+    const file = 'file://' + path.split('/').map(encodeURIComponent).join('/');
+    const position = `:${line ?? 1}${column ? ':' + column : ''}`;
+    assert.deepEqual(calls.shift().slice(3), [
+      'code', '--folder-uri', 'file:///repo%20with%20spaces', '--file-uri', file + position, '--goto',
+    ]);
   }
   for (const path of ['/a.PDF', '/a.jpg', '/a.svg', '/a.HEIF', '/a.JP2', '/a.cr3', '/directory', null]) {
     const link = { kind: 'file', raw: path ?? 'missing.jl', path };
@@ -98,8 +96,9 @@ test('remote links use the clicked pane, not local files, other hosts or web lin
   assert.equal(calls.splice(0).length, 1);
 });
 
-test('remote files open in the clicked worktree, with a notified copy for via machines', async () => {
+test('remote files open in the clicked terminal cwd, with a notified copy for via machines', async () => {
   const prefix = 'vscode-remote://ssh-remote+work';
+  assert.equal(await click('/worktree/src/main.R'), 'handled');
   assert.equal(await click('file:///docs/论文%201.typ'), 'handled');
   await handleLink({ link: { kind: 'file', raw: 'docs/README.md:12:3', line: 12, column: 3 },
     source: { machine: 'mac', space: 'clicked', cwd: '/worktree/src' } });
@@ -108,16 +107,12 @@ test('remote files open in the clicked worktree, with a notified copy for via ma
   await handleLink({ link: { kind: 'file', raw: 'paper/code/queries_48.jl#L15', line: 15 },
     source: { machine: 'mac', space: 'clicked', cwd: '/worktree' } });
   const opened = (folder, file) => ['code', '--folder-uri', prefix + folder, '--file-uri', prefix + file, '--goto'];
-  assert.deepEqual(calls.splice(0).map(args => args[0] === 'sh' ? args.slice(3) : args), [
-    ['git', '-C', '/remote project', 'rev-parse', '--show-toplevel', 'mac'],
+  assert.deepEqual(calls.splice(0).map(args => args.slice(3)), [
+    opened('/remote%20project', '/worktree/src/main.R:1'),
     opened('/remote%20project', `/docs/${encodeURIComponent('论文 1.typ')}:1`),
-    ['git', '-C', '/worktree/docs', 'rev-parse', '--show-toplevel', 'mac'],
-    opened('/worktree', '/worktree/src/docs/README.md:12:3'),
-    ['git', '-C', '/remote project', 'rev-parse', '--show-toplevel', 'mac'],
+    opened('/worktree/src', '/worktree/src/docs/README.md:12:3'),
     opened('/remote%20project', '/home/user/notes.markdown:1'),
-    ['git', '-C', '/remote project', 'rev-parse', '--show-toplevel', 'mac'],
     opened('/remote%20project', '/home/user/report.xlsx:1'),
-    ['git', '-C', '/worktree/docs', 'rev-parse', '--show-toplevel', 'mac'],
     opened('/worktree', '/worktree/paper/code/queries_48.jl:15'),
   ]);
   await handleLink({ link: { kind: 'file', raw: './test.R:84:3', line: 84, column: 3 },
