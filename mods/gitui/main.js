@@ -5,6 +5,7 @@ import { closeAgent, closeSubagents, paste } from "./address.js";
 import Tabs, { openApp } from "./tabs.js";
 import Changes from "./changes.js";
 import Menu from "./menu.js";
+import { SdkTask } from "./sdk-task.js";
 import { friday } from "./friday.js";
 import SheetSide from "./sheet-side/main.js";
 
@@ -30,6 +31,7 @@ export default class GitUI extends View {
   init(_, cx) {
     const options = props();
     // Render live tabs and focus at the root; retained child views can keep stale selections.
+    if (options?.sdkTask) { this.sdkTask = new SdkTask(options, cx); return; }
     if (options?.part === "tabs") this.tabs = new Tabs(options, cx);
     else if (options?.part === "changes") this.changes = new Changes(cx);
     else if (options?.target && (options.tab === "tab" || options.tab === "pane")) this.child = cx.new(Menu, options);
@@ -51,6 +53,7 @@ export default class GitUI extends View {
   }
 
   render(cx) {
+    if (this.sdkTask) return this.sdkTask.render(theme());
     if (this.tabs) return this.tabs.render(cx);
     if (this.changes) return this.changes.render(cx);
     if (this.child) return this.child;

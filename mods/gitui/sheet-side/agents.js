@@ -1,10 +1,10 @@
 import { hiddenMachines, hiddenSpaces, machineOf } from "./machines.js";
-import { piChildren, currentChild } from "./pi-children.js";
+import { piChildren, currentChild, sdkState } from "./pi-children.js";
 import { addressMenu, openHelper, syncHelperViews } from "../address.js";
 import { sidebarRow } from "../colors.js";
 import { div, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, hc, run, notify, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { agents, terminals, panes, focused, spaces, hc, run, notify, openOverlay, shared, setAgentOrder, window, layoutOptions } from "herdr";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -205,9 +205,10 @@ export class AgentList {
     if (this.persist) localStorage.setItem("agents.changed", JSON.stringify(this.changed));
   }
 
-  agentRow(t, id, address, selected, height, hasMessage = false) {
+  agentRow(t, id, address, selected, height, message) {
     this.rowAddresses.set(id, address);
     const hovered = this.hovered === id;
+    if (message) height += 16;
     const row = h_flex().id(id).relative().h(height).rounded(6).flex_none().items_center().cursor_pointer()
       .when(hovered, el => el.font_bold())
       .on_hover((over, cx) => {
@@ -216,8 +217,10 @@ export class AgentList {
         cx.notify();
       });
     const color = t.spaceColor;
-    const bar = hasMessage ? height - (selected ? 12 : 16) : selected ? 16 : 12;
+    const bar = message ? height - (selected ? 12 : 16) : selected ? 16 : 12;
     return sidebarRow(row, t, selected, color)
+      .when(message, el => el.pb(16).child(div().absolute().left(10).right(8).bottom(4).truncate()
+        .text_size(11.5).text_color(t.muted).child(message)))
       .when(color, el => el.child(div().absolute().left(3).top((height - bar) / 2)
         .w(hovered ? 4 : selected ? 3 : 2).h(bar).rounded_full().bg(hovered ? color : color + "cc")));
   }
@@ -236,11 +239,9 @@ export class AgentList {
     const showDetail = full && detail && detail !== title && detail.toLowerCase() !== app.toLowerCase();
     const helperStatus = members.reduce((top, kid) => urgency(kid.status) > urgency(top) ? kid.status : top, null);
     const id = `agent-${a.address}`;
-    return this.agentRow(t, id, a.address, a.focused, showDetail ? 46 : 30, showDetail)
+    return this.agentRow(t, id, a.address, a.focused, 30, showDetail && detail)
       .on_mouse_down("right", addressMenu(a.address))
       .mt(3).pl(10).pr(8).gap(5)
-      .when(showDetail, el => el.pb(16).child(div().absolute().left(10).right(8).bottom(4).truncate()
-        .text_size(11.5).text_color(t.muted).child(detail)))
       .tooltip([a.space_name, number, detail !== a.space_name && detail, app, machine].filter(Boolean).join(" · "))
       .on_click(() => run("pane.focus", { pane: a.pane }))
       .child(h_flex().flex_1().min_w(0).items_center().gap(5)
@@ -253,7 +254,7 @@ export class AgentList {
           .hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click(toggle).tooltip(folded ? "Show helpers" : "Hide helpers"))
         .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11))
-        .when(folded, btn => btn.child(String(members.length)))))
+        .when(folded || members.some(k => !k.terminal), btn => btn.child(String(members.length)))))
       .when(machine, el => el.child(div().max_w(42).flex_none().truncate().text_size(10).text_color(t.dim).child(machine)))
       .when(this.hovered === id, el => el.child(
         h_flex().id(`pin-${a.address}`).w(20).h(18).justify_center().items_center().rounded(4).flex_none().text_color(t.dim).cursor_pointer()
@@ -268,20 +269,41 @@ export class AgentList {
       .when(a.status !== "idle", el => el.child(mark(t, a.status, true)));
   }
 
-  subRow(t, parent, { terminal: k, status, lines }, shown, byPriority) {
-    const app = appName(k);
-    const title = taskTitle(k.name || k.template || app || "Agent");
+  subRow(t, parent, { terminal: k, status, lines, progress }, shown, byPriority) {
+    const sdk = !k;
+    const app = sdk ? "SDK" : appName(k);
+    // Native Pi workers keep --name even while the parent reloads its labels.
+    const i = k && /^pi$/i.test(app) ? k.argv?.indexOf("--name") : -1;
+    const role = [progress?.agent, k?.name, i >= 0 && k.argv[i + 1], k?.template, sdk ? null : app]
+      .find(name => typeof name === "string" && name && !/^pi$/i.test(name));
+    const title = taskTitle(role || "Subagent");
+    const heading = progress?.n ? `#${progress.n} ${title}` : title;
+    const task = typeof progress?.task === "string" && progress.task;
+    const preview = (task || k?.labels?.["gitui.task"] || (k && piTask(k, k)) || "")
+      .replace(/^<hc from="[^"]+">\s*|\s*<\/hc>$/g, "");
+    const message = preview !== title && preview;
+    const percent = progress?.contextPercent;
+    const id = sdk ? `sdk-${progress.owner}-${progress.session}-${progress.id}` : `helper-${parent.address}-${k.address}`;
+    const open = () => sdk
+      ? openOverlay({ mod: "gitui", kind: "dialog", width: 510, height: 340, props: { sdkTask: progress } })
+      : openHelper(k, parent.space);
+    const queued = sdk && progress.status === "pending";
+    const hint = [heading, message, sdk && progress.status, sdk && progress.action]
+      .filter(value => typeof value === "string" && value).join(" · ");
     return h_flex().mt(3).pl(18).flex_none().items_center().cursor_pointer()
-      .on_mouse_down("right", addressMenu(k.address))
-      .on_click(() => openHelper(k, parent.space))
+      .on_mouse_down("right", sdk ? (_e, cx) => { cx.stop_propagation(); open(); } : addressMenu(k.address))
+      .on_click(open)
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
-      .child(this.agentRow(t, `helper-${parent.address}-${k.address}`, k.address, k.address === shown, 26).flex_1().min_w(0).px(9).gap(5)
-        .child(div().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted)
-          .child(title))
+      .child(this.agentRow(t, id, sdk ? `/tasks ${progress.n}` : k.address, !sdk && k.address === shown, 26, message)
+        .flex_1().min_w(0).px(9).gap(5).tooltip(hint)
+        .child(div().min_w(0).truncate().text_color(t.foreground).child(heading))
+        .when(Number.isFinite(percent), el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${percent}%`)))
         .when(showApp(app, title), el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(app)))
-        .when(status !== "idle", el => el.child(div().flex_1()).child(mark(t, status, byPriority))));
+        .when(queued, el => el.child(div().text_size(10.5).text_color(t.dim).child("Queued")))
+        .when(status !== "idle" && !queued,
+          el => el.child(div().flex_1()).child(mark(t, status, byPriority))));
   }
 
   piRow(t, parent, child, shown, width, depth, space) {
@@ -318,7 +340,7 @@ export class AgentList {
           })
           .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).text_color(t.dim)))
         .child(h_flex().id(`open-${id}`).h_full().flex_1().min_w(0).gap(3).items_center().cursor_pointer()
-          .tooltip(title).accessibility_label(title)
+          .tooltip(terminal && task ? `${title} · ${task}` : title).accessibility_label(title)
           .on_click(({ click_count }, cx) => {
             if (terminal) {
               const target = currentChild(parent, child, terminals());
@@ -331,6 +353,8 @@ export class AgentList {
           .when(percent, el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(percent)))
           .child(compact ? div().size(6).flex_none().rounded_full().bg(status === "running" ? t.working : t.dim).tooltip(status)
             : div().flex_none().text_right().text_size(10.5).text_color(t.muted).child(status))))
+      .when(terminal && task && !compact && !open, el => el.child(div().pl(19).pb(4).truncate()
+        .text_size(11.5).text_color(t.muted).child(task)))
       .when(open, el => el.child(v_flex().min_w(0).pb(4).gap(2).text_size(11).text_color(t.muted).children([
         line(`Task: ${task || "—"}`),
         line(`Action: ${action || "—"}`),
@@ -367,15 +391,16 @@ export class AgentList {
     });
     const listed = new Map(list.map(a => [a.address, a.status]));
     const terminalsByAddress = new Map(all.map(k => [k.address, k]));
-    const native = new Map(), legacy = new Map();
+    const native = new Map(), legacy = new Map(), sdkTasks = new Map();
     const families = new Map();
     for (const k of all) {
       if (!visible(k)) continue;
       if (!rail) for (const child of piChildren(k, terminalsByAddress)) {
         if (child.terminal) native.set(child.terminal, child);
         else {
-          if (!legacy.has(k.address)) legacy.set(k.address, []);
-          legacy.get(k.address).push(child);
+          const group = child.owner ? sdkTasks : legacy;
+          if (!group.has(k.address)) group.set(k.address, []);
+          group.get(k.address).push(child);
         }
       }
       if (!k.parent || k.state !== "live") continue;
@@ -384,15 +409,22 @@ export class AgentList {
     }
     const tree = (parent, lead = []) => {
       const members = families.get(parent) ?? [];
-      return members.flatMap((k, i) => {
-        const last = i === members.length - 1;
+      const sdk = sdkTasks.get(parent) ?? [];
+      const rows = members.flatMap((k, i) => {
+        const last = !sdk.length && i === members.length - 1;
         const status = listed.get(k.address) ?? (k.status === "error" ? "blocked" : k.status === "done" ? "idle" : k.status);
         return [{ terminal: k, status, lines: [...lead, last ? "└" : "├"] }, ...tree(k.address, [...lead, last ? "" : "│"])];
       });
+      // SDK tasks are leaves. Never put them into Herdr's terminal order or native controls.
+      sdk.forEach((task, i) => rows.push({ status: sdkState(task.status), progress: task,
+        lines: [...lead, i === sdk.length - 1 ? "└" : "├"] }));
+      return rows;
     };
     const helpers = new Map(list.map(a => [a.address, tree(a.address)]));
-    const nested = new Set([...helpers.values()].flatMap(ks => ks.map(k => k.terminal.address)));
-    const status = a => [a.status, ...helpers.get(a.address).map(k => k.status === "done" ? "idle" : k.status)]
+    const nested = new Set([...helpers.values()].flatMap(ks => ks.filter(k => k.terminal).map(k => k.terminal.address)));
+    // Retained SDK results keep their badges without pinning the master in Needs you.
+    const status = a => [a.status, ...helpers.get(a.address).map(k =>
+      k.status === "done" || (!k.terminal && k.status === "blocked") ? "idle" : k.status)]
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
     const colors = shared("space.colors") ?? {};
     const letters = layoutOptions().space_marks === "letter";
@@ -455,12 +487,19 @@ export class AgentList {
       const choices = helperChoices();
       return [header, ...(open ? members.flatMap(({ agent: a, theme: t }) => {
         const kids = helpers.get(a.address);
-        const forced = kids.some(k => k.status === "blocked");
-        // Until the person chooses, the layout's option decides; a helper that needs you always shows.
-        const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
+        // A live blocked helper needs attention; retained SDK failures can still be folded.
+        const forced = kids.some(k => k.terminal && k.status === "blocked");
+        const showError = kids.some(k => !k.terminal && k.status === "blocked");
+        const folded = !forced && (choices[a.address] ?? (!showError && layoutOptions().helpers === "folded"));
         return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced),
           ...legacyRows(t, a.address, 0),
           ...(folded ? [] : kids.flatMap(k => {
+            if (k.progress) {
+              // A pinned owner and its ancestor share the same SDK task objects.
+              if (drawn.has(k.progress)) return [];
+              drawn.add(k.progress);
+              return [this.subRow(t, a, k, shown, byPriority)];
+            }
             const { address, parent } = k.terminal;
             const child = native.get(address);
             if (child && drawn.has(address)) return [];

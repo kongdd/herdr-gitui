@@ -6,13 +6,14 @@ const settings = new Map();
 const agents = ['t1', 'mac/t1', 'mac/t2'].map(address => ({
   address, space: address === 'mac/t1' ? 's1' : 's2', status: 'working', pinned: address === 'mac/t1', title: address,
 }));
+const terminals = [{ address: 'mac/t3', parent: 't1', state: 'live', status: 'blocked' }];
 let order;
 globalThis.host = {
-  checking: () => true, spaces: () => [], panes: () => [], focused: () => null,
+  checking: () => !globalThis.active, spaces: () => [], panes: () => [], focused: () => null,
   exec: (...args) => globalThis.gitExec(...args), notify: event => globalThis.toast(event),
   shared: key => settings.get(key), setShared: (key, value) => settings.set(key, value),
-  agents: () => agents, layoutOptions: () => ({}), setAgentOrder: list => { order = list; },
-  terminals: () => [{ address: 'mac/t3', parent: 't1', state: 'live', status: 'blocked' }],
+  agents: () => agents, layoutOptions: () => globalThis.options ?? {}, setAgentOrder: list => { order = list; },
+  terminals: () => terminals, openOverlay: spec => { globalThis.dialog = spec; },
 };
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null } });
 
@@ -20,9 +21,11 @@ Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null
 const controls = new Map();
 globalThis.element = () => new Proxy({}, {
   get(target, key, el) {
+    if (key === 'row') return target;
     return (value, fn) => {
       if (key === 'when' && value) fn(el);
       if (key === 'id') controls.set(value, target);
+      if (key === 'child' && value?.row?.id?.startsWith('sdk-')) value.row.container = target;
       target[key] = key === 'on_mouse_down' ? fn : value;
       return el;
     };
@@ -30,7 +33,7 @@ globalThis.element = () => new Proxy({}, {
 });
 const mocks = {
   herdr: `export const { agents, terminals, panes, focused, spaces, machines, hc, run, shared,
-    setShared, setAgentOrder, window, layoutOptions, checking, openOverlay, exec, notify, watchFolder } = globalThis.host`,
+    setShared, setAgentOrder, window, layoutOptions, checking, openOverlay, closeOverlay, exec, notify, watchFolder } = globalThis.host`,
   'gpui-kit': 'export const div = globalThis.element, svg = div;',
   'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = { new: id => h_flex().id(id) };`,
   '../address.js': 'export const addressMenu = () => {}, openHelper = () => {}, syncHelperViews = () => {};',
@@ -41,6 +44,28 @@ registerHooks({ resolve(name, ctx, next) {
 } });
 const { SpaceList } = await import('../mods/gitui/sheet-side/spaces.js');
 const { AgentList } = await import('../mods/gitui/sheet-side/agents.js');
+
+test('helpers show the role and latest instruction, with or without a parent label', t => {
+  const child = { terminal: 't4', n: 2, agent: 'reviewer', status: 'running', task: '检查边界条件', contextPercent: 0 };
+  const { parent } = sdkParent(t, 'mac/t1', [child]);
+  const native = { address: 'mac/t4', parent: parent.address, state: 'live', app: 'pi', argv: ['pi', '--name', 'reviewer'] };
+  const helper = { address: 't4', parent: 't1', state: 'live', name: '文献核查', app: 'pi',
+    labels: { 'gitui.task': '<hc from="t1">核对引文</hc>' } };
+  terminals.push(native, helper);
+  t.after(() => terminals.splice(terminals.indexOf(native), 2));
+  const list = new AgentList({}, false);
+  const draw = () => {
+    controls.clear();
+    list.render({ chrome: '#ffffff' }, false);
+  };
+  draw();
+  const row = controls.get('open-pi-child-mac/t1-abc123-mac/t4');
+  assert.match(row.tooltip, /reviewer · running · 0% · mac\/t4 · 检查边界条件/);
+  assert.equal(controls.get('helper-t1-t4').tooltip, '文献核查 · 核对引文');
+  delete parent.labels;
+  draw();
+  assert.equal(controls.get('helper-mac/t1-mac/t4').tooltip, 'reviewer');
+});
 
 test('the Spaces button ignores hidden machines, whether expanded or folded', t => {
   t.after(() => settings.clear());
@@ -190,4 +215,156 @@ test('machine eyes appear on hover and filter counts, pins, helpers and rail ind
   assert.equal(controls.has('machine-eye-mac'), false);
   assert.equal(list.render(theme, true).list.length, 2);
   assert.deepEqual(order, ['mac/t1', 'mac/t2']);
+});
+
+const { SdkTask, controlTask } = await import('../mods/gitui/sdk-task.js');
+const sdk = (n, status = 'running') => ({
+  n, status, backend: 'sdk', id: 'worker-' + n, agent: 'reviewer', task: '核对引文 ' + n,
+  contextPercent: 0, turns: 4, action: 'read article.md',
+});
+function sdkParent(t, address, children) {
+  const parent = { address, state: 'live', labels: {} };
+  terminals.push(parent);
+  t.after(() => {
+    terminals.splice(terminals.indexOf(parent), 1);
+    for (const key of ['dialog', 'options', 'active', 'gitExec']) delete globalThis[key];
+    settings.clear();
+  });
+  const publish = (children, session = 'abc123') =>
+    parent.labels['gitui.children'] = JSON.stringify({ session, children });
+  publish(children);
+  return { parent, publish };
+}
+
+test('100 SDK siblings coexist with native helpers, without terminal addresses or positions in the rail', t => {
+  const children = Array.from({length: 100}, (_, i) => sdk(i + 1));
+  const native = { terminal: 't5', n: 102, agent: 'scout', status: 'running', task: 'Check branch' };
+  const { parent, publish } = sdkParent(t, 'mac/t1', [...children, native, sdk(1), { ...sdk(101), backend: undefined }]);
+  const child = { address: 'mac/t5', parent: parent.address, state: 'live', status: 'idle', app: 'pi' };
+  terminals.push(child);
+  t.after(() => terminals.splice(terminals.indexOf(child), 1));
+  const list = new AgentList({}, false);
+  const draw = (rail = false) => {
+    controls.clear();
+    list.render({ chrome: '#ffffff' }, rail);
+    return [...list.rowAddresses.keys()].filter(id => id.startsWith('sdk-'));
+  };
+  assert.equal(draw().length, 100);
+  assert.equal(controls.get('helper-fold-mac/t1').child, '101');
+  assert.match(controls.get('open-pi-child-mac/t1-abc123-mac/t5').tooltip, /scout · running · mac\/t5 · Check branch/);
+  assert.equal(list.rowAddresses.get('sdk-mac/t1-abc123-worker-100'), '/tasks 100');
+  assert.equal(controls.get('sdk-mac/t1-abc123-worker-1').tooltip, '#1 reviewer · 核对引文 1 · running · read article.md');
+  assert.ok(!order.some(address => address.startsWith('sdk-')));
+  assert.equal(draw(true).length, 0);
+  globalThis.options = {helpers: 'folded'};
+  assert.equal(draw().length, 0);
+  publish([sdk(1, 'failed')]); // Needs attention, so reveal this child.
+  assert.equal(draw().length, 1);
+  settings.set('gitui.agents.hiddenSpaces', ['s1']);
+  assert.equal(draw().length, 0);
+  settings.clear();
+  settings.set('gitui.agents.hiddenMachines', ['mac']);
+  assert.equal(draw().length, 0);
+  settings.clear();
+  parent.state = 'finished';
+  assert.equal(draw().length, 0);
+});
+
+test('a pinned nested owner renders each SDK task only once', t => {
+  const { parent } = sdkParent(t, 'mac/t1', [sdk(1)]);
+  parent.parent = 'mac/t2';
+  sdkParent(t, 'mac/t2', [sdk(1)]);
+  const set = t.mock.method(controls, 'set');
+  new AgentList({}, false).render({ chrome: '#ffffff' }, false);
+  const ids = set.mock.calls.map(call => call.arguments[0]).filter(id => id.startsWith('sdk-'));
+  assert.deepEqual(ids.sort(), ['sdk-mac/t1-abc123-worker-1', 'sdk-mac/t2-abc123-worker-1']);
+});
+
+test('a retained SDK failure does not prevent folding a large batch', t => {
+  const memory = new Map();
+  t.mock.method(localStorage, 'getItem', key => memory.get(key));
+  localStorage.setItem = (key, value) => memory.set(key, value);
+  t.after(() => { delete localStorage.setItem; });
+  sdkParent(t, 'mac/t1', [sdk(1, 'failed'), ...Array.from({ length: 99 }, (_, i) => sdk(i + 2))]);
+  const list = new AgentList({}, false);
+  const draw = () => {
+    controls.clear();
+    list.render({ chrome: '#ffffff' }, false);
+    return [...list.rowAddresses.keys()].filter(id => id.startsWith('sdk-')).length;
+  };
+  const toggle = () => controls.get('helper-fold-mac/t1').on_click({}, { stop_propagation() {}, notify() {} });
+  assert.equal(draw(), 100);
+  toggle();
+  assert.equal(draw(), 0);
+  assert.equal(controls.get('helper-fold-mac/t1').child, '100');
+  toggle();
+  assert.equal(draw(), 100);
+});
+
+test('SDK rows inspect the correct remote owner and cancel only after explicit confirmation', async t => {
+  globalThis.active = true;
+  sdkParent(t, 'mac/t1', [sdk(2), sdk(3)]);
+  sdkParent(t, 't1', [sdk(2)]);
+  const list = new AgentList({}, false);
+  const draw = () => {
+    controls.clear();
+    list.render({ chrome: '#ffffff' }, false);
+  };
+  draw();
+  const row = controls.get('sdk-mac/t1-abc123-worker-2');
+  row.container.on_click();
+  assert.equal(globalThis.dialog.kind, 'dialog');
+  const tasks = [], calls = [], clips = [];
+  const cx = { notify() {}, spawn(fn) { tasks.push(fn(cx)); }, write_to_clipboard(s) { clips.push(s); } };
+  globalThis.gitExec = (...args) => {
+    calls.push(args);
+    return { code: 0, stdout: JSON.stringify({ id: 'worker-2', status: 'running', answer: 'checked' }) };
+  };
+  const view = new SdkTask(globalThis.dialog.props, cx);
+  const button = name => {
+    controls.clear();
+    view.render({});
+    return controls.get('sdk-' + name);
+  };
+  const click = name => button(name).on_click({}, cx);
+  await Promise.all(tasks);
+  assert.equal(view.task.answer, 'checked');
+  assert.deepEqual(calls[0][1].slice(-4), ['status', 'abc123', 'worker-2', 't1']);
+  assert.equal(calls[0][2].on, 'mac');
+  click('copy');
+  assert.deepEqual(clips, ['/tasks 2']);
+  click('cancel');
+  assert.equal(calls.length, 1);
+  assert.equal(button('cancel').child, 'Confirm cancel');
+  click('cancel');
+  await Promise.all(tasks);
+  assert.deepEqual(calls[1][1].slice(-4), ['cancel', 'abc123', 'worker-2', 't1']);
+  assert.equal(calls[1][2].on, 'mac');
+  assert.equal(button('cancel'), undefined);
+  draw();
+  controls.get('sdk-t1-abc123-worker-2').container.on_mouse_down({}, { stop_propagation() {} });
+  await controlTask(globalThis.dialog.props.sdkTask, 'status');
+  assert.equal(calls[2][2].on, null);
+  assert.deepEqual(calls.map(([cmd]) => cmd), ['sh', 'sh', 'sh']);
+});
+
+test('SDK controls reject a stale session, finished task, malformed label or mismatched response', async t => {
+  const { parent, publish } = sdkParent(t, 't1', [sdk(7)]);
+  let requests = 0;
+  globalThis.gitExec = () => {
+    requests++;
+    return { code: 0, stdout: JSON.stringify(sdk(6)) };
+  };
+  const task = { ...sdk(7), owner: 't1', session: 'abc123' };
+  await assert.rejects(controlTask(task, 'status'), /Invalid reply/);
+  publish([sdk(7)], 'reloaded');
+  await assert.rejects(controlTask(task, 'cancel'), /no longer listed/);
+  publish([sdk(7, 'completed')]);
+  await assert.rejects(controlTask(task, 'cancel'), /already ended/);
+  const invalid = { ...task, id: '$(false)' };
+  publish([invalid]);
+  await assert.rejects(controlTask(invalid, 'cancel'), /no longer listed/);
+  parent.labels['gitui.children'] = '{';
+  await assert.rejects(controlTask(task, 'cancel'), /no longer listed/);
+  assert.equal(requests, 1);
 });

@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
-let popup, terminals, panes, command, hidden, tabs, refreshButton, gitStatus;
-const tabSlots = [];
+let popup, terminals, panes, command, hidden, tabs, gitStatus, gitExec, folder;
+const controls = new Map(), tabSlots = [];
 const calls = [];
 globalThis.host = {
   openOverlay: options => { popup = options; },
@@ -14,8 +18,9 @@ globalThis.host = {
   theme: () => ({ background: '#ffffff', chrome: '#eeeeee', foreground: '#000000', muted: '#888888' }),
   layoutOptions: () => ({}), settings: () => ({ zoom: 1 }), shared() {},
   terminals: () => terminals, panes: () => panes, keys: () => [], window: () => ({}),
-  spaces: () => [{ id: 's', active: true, folder: '/project', tabs }],
-  exec: (cmd, args) => {
+  spaces: () => [{ id: 's', active: true, folder: folder ?? '/project', tabs }],
+  exec: (cmd, args, options) => {
+    if (gitExec) return gitExec(cmd, args, options);
     calls.push([cmd, ...args]);
     return { code: 0, stdout: args.includes('status') ? gitStatus : '/repo\n' };
   },
@@ -44,7 +49,7 @@ globalThis.element = () => new Proxy({}, {
     if (key === 'row') return target;
     return value => {
       if (key === 'id' && value.startsWith('tab-slot-')) tabSlots.push(target);
-      if (key === 'id' && value === 'refresh-changes') refreshButton = target;
+      if (key === 'id' && /^(refresh-changes|stage-all|unstage-all|commit|staged-)/.test(value)) controls.set(value, target);
       target[key] = value;
       return el;
     };
@@ -67,9 +72,8 @@ test('Agents reads live focus on each root render without a hover or timer', () 
 
 const tabContext = { spawn() {}, timer: { every() {}, after() {} }, focus_handle: () => ({ focus() {} }) };
 
-test('Changes refresh scans again before the poll interval and shows new files', async () => {
+function changesView() {
   popup = { props: { part: 'changes', bare: true } };
-  gitStatus = '';
   const tasks = [];
   const cx = {
     ...tabContext, notify() {}, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
@@ -77,15 +81,105 @@ test('Changes refresh scans again before the poll interval and shows new files',
   };
   const view = new GitUI();
   view.init({}, cx);
-  await Promise.all(tasks);
-  view.render(cx);
-  assert.deepEqual(view.changes.files, []);
+  return {
+    panel: view.changes,
+    async flush() { while (tasks.length) await Promise.all(tasks.splice(0)); },
+    click(id) { view.render(cx); controls.get(id).on_click({}, cx); },
+  };
+}
+
+test('Changes refresh scans again before the poll interval and shows new files', async () => {
+  gitStatus = '';
+  const { panel, flush, click } = changesView();
+  await flush();
+  assert.deepEqual(panel.files, []);
   gitStatus = '?? new.txt\0';
-  refreshButton.on_click({}, cx);
-  await Promise.all(tasks);
+  click('refresh-changes');
+  await flush();
   assert.equal(calls.splice(0).filter(args => args.includes('status')).length, 2);
-  assert.equal(view.changes.files[0].path, 'new.txt');
-  assert.equal(view.changes.files[0].add, 1);
+  assert.equal(panel.files[0].path, 'new.txt');
+  assert.equal(panel.files[0].add, 1);
+});
+
+test('unresolved conflicts block stage all, unstage all and commit', async () => {
+  gitStatus = 'UU conflict.txt\0M  staged.txt\0';
+  const { panel, flush, click } = changesView();
+  await flush();
+  assert.equal(panel.conflicted, true);
+  panel.message = 'Merge';
+  for (const id of ['stage-all', 'unstage-all', 'commit']) {
+    click(id);
+    await flush();
+  }
+  const writes = calls.splice(0).filter(([, cmd]) => ['add', 'reset', 'commit'].includes(cmd));
+  assert.deepEqual(writes, []);
+});
+
+test('Staged shows index-only diffs, supports bulk actions and commits only the index', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'gitui-changes-'));
+  folder = dir;
+  gitExec = (cmd, args, { cwd }) => {
+    const result = spawnSync(cmd, args, { cwd, encoding: 'utf8' });
+    if (result.error) throw result.error;
+    return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+  };
+  t.after(() => { folder = gitExec = undefined; rmSync(dir, { recursive: true, force: true }); });
+  const git = (...args) => {
+    const result = gitExec('git', args, { cwd: dir });
+    assert.equal(result.code, 0, result.stderr);
+    return result.stdout;
+  };
+  git('init', '-q');
+  git('config', 'user.name', 'GitUI');
+  git('config', 'user.email', 'gitui@example.com');
+  git('config', 'commit.gpgsign', 'false');
+  const write = text => writeFileSync(join(dir, 'mixed.txt'), text);
+  write('initial\n');
+  git('add', '-A');
+
+  const { panel, flush, click } = changesView();
+  await flush();
+  assert.equal(panel.staged[0].path, 'mixed.txt');
+  assert.equal(panel.rows.at(-1).text, 'initial');
+  click('unstage-all');
+  await flush();
+  assert.equal(panel.staged.length, 0);
+  assert.equal(git('status', '--porcelain'), '?? mixed.txt\n');
+  click('stage-all');
+  await flush();
+  assert.equal(panel.files.length, 0);
+  assert.equal(panel.staged[0].status, 'A');
+  panel.message = 'Initial';
+  click('commit');
+  await flush();
+
+  write('initial\nstaged\n');
+  git('add', '-A');
+  write('initial\nstaged\nunstaged\n');
+  click('refresh-changes');
+  await flush();
+  assert.equal(panel.files[0].add, 1);
+  assert.equal(panel.staged[0].add, 1);
+  assert.equal(panel.rows.at(-1).text, 'unstaged');
+  click('staged-mixed.txt');
+  await flush();
+  assert.equal(panel.rows.at(-1).text, 'staged');
+  panel.message = 'Staged only';
+  const run = gitExec;
+  gitExec = (cmd, args, opts) => args.includes('status')
+    ? { code: 1, stderr: 'scan failed' } : run(cmd, args, opts);
+  click('refresh-changes');
+  await flush();
+  assert.match(panel.error, /scan failed/);
+  assert.equal(panel.canCommit, false);
+  assert.equal(panel.canUnstage, false);
+  gitExec = run;
+  click('refresh-changes');
+  await flush();
+  click('commit');
+  await flush();
+  assert.equal(git('show', 'HEAD:mixed.txt'), 'initial\nstaged\n');
+  assert.equal(git('status', '--porcelain'), ' M mixed.txt\n');
 });
 
 test('Tab strip follows the active space on each root render', () => {

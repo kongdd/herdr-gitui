@@ -139,8 +139,8 @@ test('native Pi rows replace helper and top-level duplicates, even when pinned',
   agents.push({ ...agents[1], address: 'mac/t2', pinned: true });
   const rows = render();
   const [remote, nested, local] = childRows(rows);
-  assert.deepEqual(text(remote), ['#2 worker', 'mac/t2', 'running']);
-  assert.deepEqual(text(nested), ['#2 worker', 'mac/t3', 'running']);
+  assert.deepEqual(text(remote), ['#2 worker', 'mac/t2', 'running', child.task]);
+  assert.deepEqual(text(nested), ['#2 worker', 'mac/t3', 'running', child.task]);
   assert.deepEqual(text(local), ['worker', 't1#2', 'running']);
   assert.ok(remote.ml < nested.ml);
   const ids = rows.flatMap(nodes).map(n => n.id);
@@ -161,7 +161,7 @@ test('native GPUI double-click opens the existing remote terminal once; single-c
   assert.deepEqual(calls, [
     ['tab.new', { space: 'mac/s1', name: 'Pi · t2', argv: ['hc', 'attach', '--history', '1000', 't2'] }],
   ]);
-  assert.equal(row().children.length, 1);
+  assert.deepEqual(text(row()), ['#2 worker', 'mac/t2', 'running', child.task]);
   panes.push({ pane: 'mac/p2', terminal: 'mac/t2' });
   click(body(row()), 1);
   click(body(row()), 2);
