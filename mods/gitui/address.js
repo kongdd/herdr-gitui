@@ -61,6 +61,49 @@ export function addressMenu(address) {
   };
 }
 
+const opening = new Map();
+const attach = ["hc", "attach", "--history", "1000"];
+
+// Herdr wraps argv in an interactive shell. Match the target, never the editable tab title.
+function attachedHelper({ address, argv }) {
+  if (!argv || !attach.every((arg, i) => argv.at(i - attach.length - 1) === arg)) return;
+  return address.slice(0, address.lastIndexOf("/") + 1) + argv.at(-1);
+}
+
+export function syncHelperViews(all, now) {
+  if (!opening.size) return;
+  const mounted = new Set(panes().map(p => p.terminal));
+  for (const t of all) {
+    if (mounted.has(t.address)) opening.delete(attachedHelper(t));
+  }
+  for (const [address, deadline] of opening) {
+    if (now >= deadline) opening.delete(address);
+  }
+}
+
+// The tab owns only an hc client. Closing it (including Cmd-W) detaches from Pi.
+export function openHelper(child, space) {
+  const terminal = child.address;
+  const all = panes();
+  if (all.some(p => p.terminal === terminal)) return run("pane.focus", { terminal });
+  const id = terminal.split("/").at(-1);
+  if (!child.labels?.["pi.lite.native"] || !/^t[0-9a-z]+$/.test(id) || !space)
+    return run("terminal.peek", { terminal });
+
+  const clients = new Set(terminals().filter(t => attachedHelper(t) === terminal).map(t => t.address));
+  const view = all.find(p => clients.has(p.terminal));
+  if (view) {
+    opening.delete(terminal);
+    return run("pane.focus", { pane: view.pane });
+  }
+
+  // Coalesce clicks until Herdr publishes the attachment. Allow retry after a failed launch.
+  const now = Date.now();
+  if (opening.get(terminal) > now) return;
+  opening.set(terminal, now + 3000);
+  run("tab.new", { space, name: `Pi · ${id}`, argv: [...attach, id] });
+}
+
 function subagents(address, all) {
   const tree = new Set([address]);
   for (const parent of tree) {

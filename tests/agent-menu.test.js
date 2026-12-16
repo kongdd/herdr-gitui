@@ -14,7 +14,7 @@ globalThis.host = {
   theme: () => ({ background: '#ffffff', chrome: '#eeeeee', foreground: '#000000', muted: '#888888' }),
   layoutOptions: () => ({}), settings: () => ({ zoom: 1 }), shared() {},
   terminals: () => terminals, panes: () => panes, keys: () => [], window: () => ({}),
-  spaces: () => [{ active: true, folder: '/project', tabs }],
+  spaces: () => [{ id: 's', active: true, folder: '/project', tabs }],
   exec: (cmd, args) => {
     calls.push([cmd, ...args]);
     return { code: 0, stdout: args.includes('status') ? gitStatus : '/repo\n' };
@@ -51,7 +51,7 @@ globalThis.element = () => new Proxy({}, {
   },
 });
 globalThis.element.new = globalThis.element.fill = globalThis.element;
-const { openAddressMenu, paste } = await import('../mods/gitui/address.js');
+const { openAddressMenu, openHelper, paste, syncHelperViews } = await import('../mods/gitui/address.js');
 const { default: GitUI } = await import('../mods/gitui/main.js');
 const { openTabMenu } = await import('../mods/gitui/menu.js');
 
@@ -203,6 +203,40 @@ function menu(address) {
   assert.equal(rows[1].row.child, 'Close');
   return rows[1].row.on_click;
 }
+
+test('Pi helpers open one detachable client in their own space, then select or reopen it', () => {
+  calls.length = 0;
+  const child = { address: 'mac/t2', labels: { 'pi.lite.native': 'claim' } };
+  const create = ['tab.new', { space: 's', name: 'Pi · t2', argv: ['hc', 'attach', '--history', '1000', 't2'] }];
+  tabs = [{ id: 'other', name: 'Pi · t2' }];
+  terminals = [{ address: 'mac/t3', argv: ['/bin/zsh', '-l'] }];
+  panes = [{ tab: 'other', pane: 'p3', terminal: 'mac/t3' }];
+  openHelper(child, 's');
+  openHelper(child, 's');
+  assert.deepEqual(calls.splice(0), [create]);
+
+  tabs.push({ id: 'view', name: 'Renamed' });
+  terminals.push({ address: 'mac/t4', argv: ['zsh', ...create[1].argv] });
+  syncHelperViews(terminals, Date.now());
+  openHelper(child, 's');
+  assert.deepEqual(calls, []); // The terminal was published before its pane.
+  panes.push({ tab: 'view', pane: 'p4', terminal: 'mac/t4' });
+  syncHelperViews(terminals, Date.now());
+  openHelper(child, 's');
+  assert.deepEqual(calls.pop(), ['pane.focus', { pane: 'p4' }]);
+  tabs.pop();
+  terminals.pop();
+  panes.pop();
+  openHelper(child, 's');
+  assert.deepEqual(calls.pop(), create);
+  syncHelperViews(terminals, Date.now() + 3000);
+  terminals.push({ address: 't4', argv: create[1].argv });
+  panes.push({ tab: 'local', pane: 'p5', terminal: 't4' });
+  openHelper(child, 's');
+  assert.deepEqual(calls.pop(), create);
+  openHelper({ address: 't3' }, 's');
+  assert.deepEqual(calls.pop(), ['terminal.peek', { terminal: 't3' }]);
+});
 
 test('Close targets the live subagent, never its parent or a shared tab', () => {
   calls.length = 0;

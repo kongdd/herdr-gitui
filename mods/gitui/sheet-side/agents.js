@@ -1,9 +1,10 @@
 import { hiddenMachines, hiddenSpaces, machineOf } from "./machines.js";
-import { addressMenu } from "../address.js";
+import { piChildren, currentChild } from "./pi-children.js";
+import { addressMenu, openHelper, syncHelperViews } from "../address.js";
 import { sidebarRow } from "../colors.js";
 import { div, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, hc, run, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { Button, h_flex, v_flex } from "gpui-base";
+import { agents, terminals, panes, focused, spaces, hc, run, notify, shared, setAgentOrder, window, layoutOptions } from "herdr";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -25,8 +26,7 @@ function piTask(a, terminal) {
   return terminal?.labels?.["gitui.task"] || name || clean(a.title).match(/^π - (.+) - .+$/)?.[1];
 }
 
-function labelsFor(list, all) {
-  const terminalsByAddress = new Map(all.map(k => [k.address, k]));
+function labelsFor(list, terminalsByAddress) {
   const leads = new Map();
   for (const pane of panes()) {
     if (!pane.terminal) continue;
@@ -268,23 +268,77 @@ export class AgentList {
       .when(a.status !== "idle", el => el.child(mark(t, a.status, true)));
   }
 
-  subRow(t, parent, { terminal: k, status, lines }, shown, listed, byPriority) {
+  subRow(t, parent, { terminal: k, status, lines }, shown, byPriority) {
     const app = appName(k);
     const title = taskTitle(k.name || k.template || app || "Agent");
     return h_flex().mt(3).pl(18).flex_none().items_center().cursor_pointer()
       .on_mouse_down("right", addressMenu(k.address))
-      .on_click(() => run(listed.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address }))
+      .on_click(() => openHelper(k, parent.space))
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
         .when(line === "└" || line === "├", el => el.border_b(1.5).rounded_bl(6))))
-      .child(this.agentRow(t, `helper-${parent}-${k.address}`, k.address, k.address === shown, 26).flex_1().min_w(0).px(9).gap(5)
+      .child(this.agentRow(t, `helper-${parent.address}-${k.address}`, k.address, k.address === shown, 26).flex_1().min_w(0).px(9).gap(5)
         .child(div().min_w(0).truncate().text_color(k.address === shown ? t.foreground : t.muted)
           .child(title))
         .when(showApp(app, title), el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(app)))
         .when(status !== "idle", el => el.child(div().flex_1()).child(mark(t, status, byPriority))));
   }
 
-  render(t, rail) {
+  piRow(t, parent, child, shown, width, depth, space) {
+    const { address, terminal, session, agent, status, task, action, turns, elapsed, contextPercent } = child;
+    const id = `pi-child-${parent}-${session}-${address}`;
+    const open = this.openPiChild === id;
+    const tint = t.spaceColor ?? t.accent;
+    const indent = 18 + 13 * depth;
+    const compact = width - indent < 180;
+    const label = compact ? address.slice(address.lastIndexOf("/") + 1) : address;
+    const percent = contextPercent === undefined ? "" : `${contextPercent}%`;
+    const role = agent.replace(/\s+/g, " ").trim();
+    const unavailable = "No Herdr terminal";
+    const title = `${terminal ? "Open terminal" : `${unavailable} (progress only)`}: ${role} · ${status}${percent ? ` · ${percent}` : ""} · ${address}`;
+    const line = text => div().min_w(0).whitespace_normal().child(text);
+    const toggle = cx => {
+      this.openPiChild = this.openPiChild === id ? null : id;
+      cx.notify();
+    };
+    if (terminal) this.rowAddresses.set(id, terminal);
+    return v_flex().id(id).mt(1).ml(indent).px(6).min_w(0).flex_none().rounded(6)
+      .bg(tint + (terminal && terminal === shown ? "30" : open ? "24" : "14")).hover(s => s.bg(tint + "30"))
+      .when(terminal, el => el.on_mouse_down("right", addressMenu(terminal)).on_hover((over, cx) => {
+        if (over) this.hovered = id;
+        else if (this.hovered === id) this.hovered = null;
+        cx.notify();
+      }))
+      .child(h_flex().h(22).flex_none().min_w(0).gap(3).items_center()
+        .child(Button.new(`progress-${id}`).size(16).flex_none().flex().items_center().justify_center()
+          .tooltip("Toggle progress").accessibility_label("Toggle progress")
+          .on_click(({ click_count }, cx) => {
+            cx.stop_propagation();
+            if (click_count === 1) toggle(cx);
+          })
+          .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).text_color(t.dim)))
+        .child(h_flex().id(`open-${id}`).h_full().flex_1().min_w(0).gap(3).items_center().cursor_pointer()
+          .tooltip(title).accessibility_label(title)
+          .on_click(({ click_count }, cx) => {
+            if (terminal) {
+              const target = currentChild(parent, child, terminals());
+              if (target) openHelper(target, space);
+            } else if (click_count === 1) toggle(cx);
+            else if (click_count === 2) notify({ title: unavailable, body: "This Pi member only publishes progress." });
+          })
+          .child(div().min_w(0).max_w(64).truncate().text_size(12).text_color(t.foreground).child(terminal ? `#${child.n} ${role}` : role))
+          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(label))
+          .when(percent, el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(percent)))
+          .child(compact ? div().size(6).flex_none().rounded_full().bg(status === "running" ? t.working : t.dim).tooltip(status)
+            : div().flex_none().text_right().text_size(10.5).text_color(t.muted).child(status))))
+      .when(open, el => el.child(v_flex().min_w(0).pb(4).gap(2).text_size(11).text_color(t.muted).children([
+        line(`Task: ${task || "—"}`),
+        line(`Action: ${action || "—"}`),
+        line(`${turns} ${turns === 1 ? "turn" : "turns"} · ${elapsed || "—"}`),
+      ])));
+  }
+
+  render(t, rail, width = Infinity) {
     const now = Date.now();
     const all = agents();
     this.track(all, now);
@@ -294,12 +348,13 @@ export class AgentList {
     const excluded = new Set(all.filter(a => hiddenBySpace.has(a.space)).map(a => a.address));
     const visible = a => !hidden.has(machineOf(a.address)) && !excluded.has(a.address);
     const list = all.filter(visible);
-    return { list, empty: !all.length, rows: this.rows(t, rail, list, visible, now) };
+    return { list, empty: !all.length, rows: this.rows(t, rail, list, visible, now, width) };
   }
 
-  rows(t, rail, shownAgents, visible, now) {
+  rows(t, rail, shownAgents, visible, now, width) {
     this.rowAddresses = new Map();
     const all = terminals();
+    syncHelperViews(all, now);
     if (this.persist) this.restorePins(all);
     const list = shownAgents.map(agent => {
       const request = this.pendingPins.get(agent.address);
@@ -311,9 +366,19 @@ export class AgentList {
       return { ...agent, pinned: request.pinned };
     });
     const listed = new Map(list.map(a => [a.address, a.status]));
+    const terminalsByAddress = new Map(all.map(k => [k.address, k]));
+    const native = new Map(), legacy = new Map();
     const families = new Map();
     for (const k of all) {
-      if (!k.parent || k.state !== "live" || !visible(k)) continue;
+      if (!visible(k)) continue;
+      if (!rail) for (const child of piChildren(k, terminalsByAddress)) {
+        if (child.terminal) native.set(child.terminal, child);
+        else {
+          if (!legacy.has(k.address)) legacy.set(k.address, []);
+          legacy.get(k.address).push(child);
+        }
+      }
+      if (!k.parent || k.state !== "live") continue;
       if (!families.has(k.parent)) families.set(k.parent, []);
       families.get(k.parent).push(k);
     }
@@ -331,11 +396,11 @@ export class AgentList {
       .reduce((top, next) => urgency(next) > urgency(top) ? next : top, null);
     const colors = shared("space.colors") ?? {};
     const letters = layoutOptions().space_marks === "letter";
-    const top = list.filter(a => rail || a.pinned || !nested.has(a.address)).map(a => ({
+    const top = list.filter(a => rail || !nested.has(a.address) || (a.pinned && !native.has(a.address))).map(a => ({
       agent: a, state: status(a), theme: agentTheme(t, colors[a.space], letters),
     }));
     // Number duplicates in pane order, before status and pins reorder the rows.
-    const titles = labelsFor(top.map(({ agent }) => agent), all);
+    const titles = labelsFor(top.map(({ agent }) => agent), terminalsByAddress);
     const byPriority = !groupedBySpace();
     if (byPriority) top.sort((a, b) => urgency(b.state) - urgency(a.state)
       || this.changed[b.agent.address].at - this.changed[a.agent.address].at
@@ -353,6 +418,12 @@ export class AgentList {
       .when(a.status !== "idle", el => el.child(mark(t, a.status, true)))));
 
     const shown = focused()?.agent;
+    const drawn = new Set();
+    const legacyRows = (t, parent, depth) => (legacy.get(parent) ?? []).flatMap(child => {
+      if (drawn.has(child.address)) return [];
+      drawn.add(child.address);
+      return [this.piRow(t, parent, child, shown, width, depth)];
+    });
     const groups = pinned.length ? [{ id: "pinned", label: "Pinned", members: pinned }] : [];
     for (const item of rest) {
       const { agent, state } = item;
@@ -388,7 +459,16 @@ export class AgentList {
         // Until the person chooses, the layout's option decides; a helper that needs you always shows.
         const folded = (choices[a.address] ?? layoutOptions().helpers === "folded") && !forced;
         return [this.row(t, a, titles.get(a.address), kids, now, byPriority, folded, forced),
-          ...(folded ? [] : kids.map(k => this.subRow(t, a.address, k, shown, listed, byPriority)))];
+          ...legacyRows(t, a.address, 0),
+          ...(folded ? [] : kids.flatMap(k => {
+            const { address, parent } = k.terminal;
+            const child = native.get(address);
+            if (child && drawn.has(address)) return [];
+            if (child) drawn.add(address);
+            const row = child ? this.piRow(t, parent, child, shown, width, k.lines.length - 1, a.space)
+              : this.subRow(t, a, k, shown, byPriority);
+            return [row, ...legacyRows(t, address, k.lines.length)];
+          }))];
       }) : [])];
     });
   }

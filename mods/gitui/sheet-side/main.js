@@ -133,8 +133,8 @@ export default class SheetSide {
       .when(needs > 0, el => el.child(div().text_color(t.blocked).child(`${needs} ${needs === 1 ? "needs" : "need"} you`)));
   }
 
-  agentList(t, narrow) {
-    const { list, rows, empty } = this.agents.render(t, narrow);
+  agentList(t, narrow, width) {
+    const { list, rows, empty } = this.agents.render(t, narrow, width);
     return v_flex().size_full().min_h(0).text_size(13)
       .when(!narrow, el => el.child(h_flex().h(30).flex_none().px(8).mx(8).mt(6).items_center().justify_between()
         .text_size(11.5).font_medium().text_color(t.dim).child(this.agentsTitle(t, list)).child(agentControls(t))))
@@ -157,7 +157,7 @@ export default class SheetSide {
     const node = findNode(root, SIDEBAR.id);
     const width = node?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
     const narrow = !expanded(width);
-    if (this.agents) return this.agentList(t, narrow);
+    if (this.agents) return this.agentList(t, narrow, width);
     const mac = window()?.platform === "macos";
     if (this.spaces) return this.spaceList(t, narrow, mac, width);
     rememberWidth(root, node);

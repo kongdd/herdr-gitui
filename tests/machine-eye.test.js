@@ -32,8 +32,8 @@ const mocks = {
   herdr: `export const { agents, terminals, panes, focused, spaces, machines, hc, run, shared,
     setShared, setAgentOrder, window, layoutOptions, checking, openOverlay, exec, notify, watchFolder } = globalThis.host`,
   'gpui-kit': 'export const div = globalThis.element, svg = div;',
-  'gpui-base': 'export const h_flex = globalThis.element, v_flex = h_flex;',
-  '../address.js': 'export const addressMenu = () => {};',
+  'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = { new: id => h_flex().id(id) };`,
+  '../address.js': 'export const addressMenu = () => {}, openHelper = () => {}, syncHelperViews = () => {};',
 };
 registerHooks({ resolve(name, ctx, next) {
   if (!Object.hasOwn(mocks, name)) return next(name, ctx);
