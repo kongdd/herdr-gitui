@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import { homedir } from 'node:os';
-import { test } from 'node:test';
+import { beforeEach, test } from 'node:test';
 import herdrTask from '../pi/herdr-task.ts';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+beforeEach(t => {
+  const env = process.env;
+  process.env = { ...env };
+  delete process.env.PI_CLIPBOARD_OSC52;
+  t.after(() => { process.env = env; });
+});
 
 function agent(id, exec) {
   const handlers = {};
@@ -17,6 +24,19 @@ function agent(id, exec) {
   }
   return handlers;
 }
+
+test('Only Herdr TUI sessions enable OSC 52 and respect an explicit opt-out', async () => {
+  assert.equal(agent('').session_start, undefined);
+  const handlers = agent('t1', () => ({ code: 0 }));
+  const ctx = { mode: 'tui', sessionManager: { getBranch: () => [], getSessionName: () => '' } };
+  await handlers.session_start({}, { ...ctx, mode: 'print' });
+  assert.equal(process.env.PI_CLIPBOARD_OSC52, undefined);
+  await handlers.session_start({}, ctx);
+  assert.equal(process.env.PI_CLIPBOARD_OSC52, '1');
+  process.env.PI_CLIPBOARD_OSC52 = '0';
+  await handlers.session_start({ reason: 'reload' }, ctx);
+  assert.equal(process.env.PI_CLIPBOARD_OSC52, '0');
+});
 
 test('SSH helpers without hc in PATH reuse the per-user executable', async () => {
   const calls = [];

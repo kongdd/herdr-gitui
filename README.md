@@ -38,7 +38,7 @@ Pi 消息摘要和远端同步均可选，直接回车跳过。只安装本机 H
 
 直接修改仓库根目录下的配置文件。安装器将布局和插件软链接到 `~/.config/herdr-app/`（可用 `HERDR_APP_HOME` 指定）。GitUI 自行管理偏好设置。已有不同的偏好设置会保留；不同的快捷键仅合并剪贴板和应用启动绑定，遇到自定义绑定冲突则停止。原文件备份在 Herdr 配置目录的 `backups/herdr-gitui-*/`。不改写 Pi 的 settings.json。
 
-安装时只启用 `main-gitui`，不改写其他布局。若 Herdr 仍缓存旧插件，切到 `main` 再切回即可。
+安装时只启用 `main-gitui`，不改写其他布局。Herdr 保存后自动重载插件；若仍见旧界面，先用 `herdr-app status` 检查错误，必要时切到 `main` 再切回，无需重启。
 
 在 `main-gitui` 布局中，按 **⌘⇧**（Windows/Linux 为 **Ctrl+Shift**）加 **G / C / Z / E**，分别等同于点击右上角的 **GitUI / VS Code / Zed / Explorer**。
 
@@ -78,7 +78,9 @@ Pi 原生子 Agent 完成任务后保持空闲。在主 Pi 输入 `/tasks 2 继�
 
 缓存位于 `~/Library/Caches/herdr-gitui/`，按机器、路径和内容校验值隔离。**缓存副本的修改不会回传远端**，需要编辑时请另存。
 
-## 远端 Pi 贴图
+## 远端 Pi 剪贴板
+
+远端安装 `pi/herdr-task.ts` 后，Pi 通过 OSC 52 将复制的文本写入本机剪贴板。已有会话执行一次 `/reload`。Herdr 需允许 `clipboard_write`（默认开启）。
 
 远端 Pi 按 **Ctrl+V** 优先贴图，无图才粘贴文本。图片进入待发送区，不自动发送。Herdr 在传输成功后显示抓图和传输总耗时（如 `saving used 0.23s`）。本地 Pi 和其他终端沿用原生粘贴。远端需启用含 `herdr-inbox.ts` 的 `pi-kongdd`，旧会话执行一次 `/reload`。
 

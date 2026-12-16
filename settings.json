@@ -1,7 +1,9 @@
 {
   "layouts": {
     "main-gitui": {
-      "pane_gaps": "8"
+      "pane_gaps": "4",
+      "space_marks": "letter",
+      "helpers": "show"
     }
   },
   "zoom": 1.0,
