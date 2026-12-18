@@ -428,6 +428,17 @@
                               "bare": true
                             }
                           }
+                        },
+                        {
+                          "id": "legion",
+                          "type": "block",
+                          "content": {
+                            "mod": "gitui",
+                            "props": {
+                              "part": "legion",
+                              "bare": true
+                            }
+                          }
                         }
                       ]
                     }

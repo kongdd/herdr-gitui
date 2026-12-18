@@ -1,10 +1,11 @@
 import { hiddenMachines, hiddenSpaces, machineOf } from "./machines.js";
 import { piChildren, currentChild, sdkState } from "./pi-children.js";
 import { addressMenu, openHelper, syncHelperViews } from "../address.js";
+import { showSdkTask } from "../task-ui.js";
 import { sidebarRow } from "../colors.js";
 import { div, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, hc, run, notify, openOverlay, shared, setAgentOrder, window, layoutOptions } from "herdr";
+import { agents, terminals, panes, focused, spaces, hc, run, notify, shared, setAgentOrder, window, layoutOptions } from "herdr";
 
 const rank = { blocked: 4, done: 3, working: 2, idle: 1 };
 const urgency = status => rank[status] ?? 0;
@@ -285,7 +286,7 @@ export class AgentList {
     const percent = progress?.contextPercent;
     const id = sdk ? `sdk-${progress.owner}-${progress.session}-${progress.id}` : `helper-${parent.address}-${k.address}`;
     const open = () => sdk
-      ? openOverlay({ mod: "gitui", kind: "dialog", width: 510, height: 340, props: { sdkTask: progress } })
+      ? showSdkTask(progress)
       : openHelper(k, parent.space);
     const queued = sdk && progress.status === "pending";
     const hint = [heading, message, sdk && progress.status, sdk && progress.action]

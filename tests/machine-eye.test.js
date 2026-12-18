@@ -35,7 +35,11 @@ const mocks = {
   herdr: `export const { agents, terminals, panes, focused, spaces, machines, hc, run, shared,
     setShared, setAgentOrder, window, layoutOptions, checking, openOverlay, closeOverlay, exec, notify, watchFolder } = globalThis.host`,
   'gpui-kit': 'export const div = globalThis.element, svg = div;',
-  'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = { new: id => h_flex().id(id) };`,
+  'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = { new: id => h_flex().id(id) },
+    TextView = { markdown: (id, text) => h_flex().id(id).child(text) }, Input = { new: h_flex },
+    InputState = { new: () => ({ text: '', on(key, fn) { this[key] = fn; }, value() { return this.text; }, set_value(v) { this.text = v; } }) },
+    ScrollHandle = { new: () => ({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 0 }),
+      content_size: () => ({ height: 0 }), scroll_to_item(index) { this.last = index; } }) };`,
   '../address.js': 'export const addressMenu = () => {}, openHelper = () => {}, syncHelperViews = () => {};',
 };
 registerHooks({ resolve(name, ctx, next) {
@@ -301,6 +305,46 @@ test('a retained SDK failure does not prevent folding a large batch', t => {
   assert.equal(draw(), 100);
 });
 
+test('SDK chat steers once, ignores stale polls and keeps a rejected draft', async t => {
+  globalThis.active = true;
+  const task = sdk(1);
+  const { publish } = sdkParent(t, 'mac/t1', [task]);
+  const calls = [], tasks = [];
+  let poll;
+  const cx = { notify() {}, spawn(fn) { tasks.push(fn(cx)); }, timer: { every(_, fn) { poll = fn; } } };
+  const stale = Promise.withResolvers();
+  const response = data => ({ code: 0, stdout: JSON.stringify({ id: task.id, status: 'running', ...data }) });
+  globalThis.gitExec = (_, args) => {
+    calls.push(args);
+    if (calls.length === 2) return stale.promise;
+    if (args[3] === 'steer') return response({ ok: true });
+    return response({ canSteer: true, chats: [], tools: [] });
+  };
+  const view = new SdkTask({ sdkTask: { ...task, owner: 'mac/t1', session: 'abc123' } }, cx);
+  await tasks[0];
+  assert.equal(view.page, 'chats');
+  poll(cx);
+  const text = '请换思路；$(echo literal)';
+  view.input.set_value(text);
+  view.input.submit({}, cx);
+  view.input.submit({}, cx);
+  await tasks[2];
+  await tasks[3];
+  assert.deepEqual(calls[2].slice(-5), ['steer', 'abc123', task.id, 't1', JSON.stringify({ text })]);
+  assert.equal(calls.length, 4);
+  assert.equal(view.input.value(), '');
+  stale.resolve(response({ status: 'completed' }));
+  await tasks[1];
+  assert.equal(view.task.status, 'running');
+  publish([task], 'newsession');
+  view.input.set_value('不要误发');
+  view.input.submit({}, cx);
+  await tasks[4];
+  assert.match(view.error, /no longer listed/);
+  assert.equal(view.input.value(), '不要误发');
+  assert.equal(calls.length, 4);
+});
+
 test('SDK rows inspect the correct remote owner and cancel only after explicit confirmation', async t => {
   globalThis.active = true;
   sdkParent(t, 'mac/t1', [sdk(2), sdk(3)]);
@@ -318,7 +362,11 @@ test('SDK rows inspect the correct remote owner and cancel only after explicit c
   const cx = { notify() {}, spawn(fn) { tasks.push(fn(cx)); }, write_to_clipboard(s) { clips.push(s); } };
   globalThis.gitExec = (...args) => {
     calls.push(args);
-    return { code: 0, stdout: JSON.stringify({ id: 'worker-2', status: 'running', answer: 'checked' }) };
+    return { code: 0, stdout: JSON.stringify({
+      id: 'worker-2', status: 'running', answer: 'checked', model: 'local/worker',
+      toolCount: 1, tools: [{ turn: 1, name: 'bash', command: 'git status\npwd', status: 'done' }],
+      chatCount: 2, chats: [{ role: 'user', text: 'check' }, { role: 'assistant', text: 'checked' }],
+    }) };
   };
   const view = new SdkTask(globalThis.dialog.props, cx);
   const button = name => {
@@ -329,13 +377,42 @@ test('SDK rows inspect the correct remote owner and cancel only after explicit c
   const click = name => button(name).on_click({}, cx);
   await Promise.all(tasks);
   assert.equal(view.task.answer, 'checked');
+  assert.equal(button('model').child, 'local/worker');
+  click('tab-tools');
+  assert.equal(button('tools').children.length, 1);
+  assert.equal(button('command-1').child, 'git status pwd');
+  assert.equal(button('body'), undefined);
+  click('tab-chats');
+  assert.equal(button('chats').children.length, 3);
+  assert.equal(button('command-1').tooltip, 'git status\npwd');
+  view.task.tools = Array.from({ length: 9 }, (_, i) => ({ ...view.task.tools[0], index: i + 1 }));
+  view.task.toolCount = 9;
+  view.task.chats[0].index = 0;
+  view.task.chats[1].index = 10;
+  assert.equal(button('chats').children.length, 2 + 6 + 1);
+  assert.equal(button('command-7'), undefined);
+  click('fold-chats-1');
+  assert.equal(button('chats').children.length, 2 + 9 + 1);
+  click('tab-tools');
+  assert.equal(button('tools').children.length, 6 + 1);
+  click('tab-chats');
+  click('fold-chats-1');
+  assert.equal(button('command-7'), undefined);
+  assert.equal(button('tools'), undefined);
+  click('tab-result');
   assert.deepEqual(calls[0][1].slice(-4), ['status', 'abc123', 'worker-2', 't1']);
   assert.equal(calls[0][2].on, 'mac');
   click('copy');
   assert.deepEqual(clips, ['/tasks 2']);
+  const report = '## Verdict REQUEST_CHANGES ## By severity ### Major - `a.js:1` — 需修复。 ### Minor / Nit - 无。';
+  view.task.answer = report;
+  assert.equal(button('body').child, '### Major\n- `a.js:1` — 需修复。\n\n### Minor / Nit\n- 无。');
+  assert.equal(button('body').raw_html, false);
+  click('answer');
+  assert.equal(clips.at(-1), report);
   click('cancel');
   assert.equal(calls.length, 1);
-  assert.equal(button('cancel').child, 'Confirm cancel');
+  assert.equal(button('cancel').child, '确认取消');
   click('cancel');
   await Promise.all(tasks);
   assert.deepEqual(calls[1][1].slice(-4), ['cancel', 'abc123', 'worker-2', 't1']);

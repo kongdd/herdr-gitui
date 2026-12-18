@@ -1,6 +1,9 @@
 const prefixOf = address => address.slice(0, address.lastIndexOf("/") + 1);
 const active = new Set(["pending", "running"]);
 const validKey = value => typeof value === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
+export const avatars = new Set(["chair", "rain", "soil", "river", "dam", "researcher", "analyst", "reviewer"]);
+const discussionSeat = child => validKey(child.room) && Number.isSafeInteger(child.seat) && child.seat >= 0 && avatars.has(child.avatar)
+  ? { room: child.room, seat: child.seat, avatar: child.avatar } : {};
 
 export function sdkState(status) {
   if (active.has(status)) return "working";
@@ -29,7 +32,9 @@ export function piChildren(parent, terminals) {
       if (Object.hasOwn(child, "terminal") || !validKey(snapshot.session) || !validKey(child.id) || seen.has(`sdk:${child.id}`)) return [];
       seen.add(n);
       seen.add(`sdk:${child.id}`);
-      return [{ ...progress, id: child.id, owner: parent.address }];
+      const parentId = validKey(child.parentId) ? { parentId: child.parentId } : {};
+      const member = typeof child.member === "string" && child.member.trim() ? { member: child.member.slice(0, 80) } : {};
+      return [{ ...progress, id: child.id, owner: parent.address, ...parentId, ...member, ...discussionSeat(child) }];
     }
     if (!active.has(status)) return [];
     let terminal;
@@ -44,6 +49,20 @@ export function piChildren(parent, terminals) {
     seen.add(n);
     if (terminal) seen.add(terminal);
     return [{ ...progress, terminal, address: terminal ?? `${parent.address}#${n}` }];
+  });
+}
+
+// Group one terminal snapshot for the organization view only. The control client
+// must still be able to find any task by its original owner, session and id.
+export function taskTree(tasks) {
+  const nodes = tasks.map(task => ({ ...task }));
+  const sdk = new Map(nodes.filter(t => t.owner).map(t => [t.id, t]));
+  return nodes.filter(task => {
+    const manager = sdk.get(task.parentId);
+    // Numbers increase at dispatch. Missing or stale parents cannot form cycles.
+    if (!manager || manager.owner !== task.owner || manager.session !== task.session || manager.n >= task.n) return true;
+    (manager.reports ??= []).push(task);
+    return false;
   });
 }
 

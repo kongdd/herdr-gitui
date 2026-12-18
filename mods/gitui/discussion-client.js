@@ -1,0 +1,158 @@
+// Plain Node and Herdr share this control client. Keep gpui imports out of this module.
+import { avatars, piChildren } from "./sheet-side/pi-children.js";
+
+// Never send a slash command to a terminal, or pass label text as shell code.
+const command = `export PATH="$PATH:$HOME/.local/node/bin:$HOME/.local/bin:/opt/homebrew/bin"
+agent="\${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"
+root=$(node -p '
+  const fs = require("node:fs"), path = require("node:path");
+  const file = process.argv[1];
+  const packages = fs.existsSync(file) ? require(file).packages : [];
+  packages?.map(p => typeof p === "string" ? p : p.source)
+    .find(p => p && path.isAbsolute(p) && path.basename(p) === "pi-subagents-lite") || ""
+' "$agent/settings.json") || exit 1
+root="\${root:-$agent/apps/pi-subagents-lite}"
+for script in "$root/src/sdk/sdk-control.mjs" "$root/src/sdk-control.mjs"; do
+  if [ -f "$script" ]; then exec node "$script" "$@"; fi
+done
+echo "Missing sdk-control.mjs in $root/src" >&2
+exit 1`;
+const terminalId = address => address.split("/").at(-1);
+const label = value => typeof value === "string" ? value.slice(0, 4096) : "";
+const active = status => status === "pending" || status === "running";
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const isSeat = value => Number.isSafeInteger(value) && value >= 0;
+
+const roomActions = new Set(["room", "role", "say", "moderate"]);
+const roomFields = new Set(["after"]);
+const roleFields = new Set(["seat", "patch"]);
+const rolePatchFields = new Set(["name", "role", "avatar", "model", "thinkingLevel", "systemPrompt", "instructions"]);
+const sayFields = new Set(["text", "to", "replyTo", "kind"]);
+const sayKinds = new Set(["speak", "reply", "agree", "challenge"]);
+const moderateFields = new Set(["command"]);
+const moderateCommands = new Set(["pause", "resume", "finish"]);
+
+function fields(value, allowed, name) {
+  if (!isObject(value)) throw new Error(`${name} must be a JSON object.`);
+  for (const key of Object.keys(value))
+    if (!allowed.has(key)) throw new Error(`Unknown ${name} field: ${key}.`);
+  return value;
+}
+
+function payloadJson(action, payload) {
+  if (action === "room") {
+    fields(payload, roomFields, "room");
+    if (payload.after !== undefined && !isSeat(payload.after))
+      throw new Error("room.after must be a non-negative integer.");
+  } else if (action === "role") {
+    fields(payload, roleFields, "role");
+    if (!isSeat(payload.seat)) throw new Error("role.seat must be a non-negative integer.");
+    fields(payload.patch, rolePatchFields, "role.patch");
+    for (const [key, value] of Object.entries(payload.patch)) {
+      if (typeof value !== "string") throw new Error(`role.patch.${key} must be a string.`);
+      if (key === "avatar" && !avatars.has(value)) throw new Error(`Unknown avatar: ${value}.`);
+    }
+  } else if (action === "say") {
+    fields(payload, sayFields, "say");
+    if (typeof payload.text !== "string" || !payload.text.trim())
+      throw new Error("say.text must be a non-empty string.");
+    if (payload.to !== undefined && !isSeat(payload.to))
+      throw new Error("say.to must be a non-negative integer seat.");
+    if (payload.replyTo !== undefined && !(Number.isSafeInteger(payload.replyTo) && payload.replyTo >= 1))
+      throw new Error("say.replyTo must be a positive integer message id.");
+    if (payload.kind !== undefined && !sayKinds.has(payload.kind))
+      throw new Error(`Unknown say kind: ${payload.kind}.`);
+  } else if (action === "moderate") {
+    fields(payload, moderateFields, "moderate");
+    if (!moderateCommands.has(payload.command))
+      throw new Error('moderate.command must be "pause", "resume" or "finish".');
+  } else {
+    throw new Error(`Unknown discussion action: ${String(action)}.`);
+  }
+  return JSON.stringify(payload);
+}
+
+export function createControlClient({ exec, terminals, machineOf, children = piChildren } = {}) {
+  if ([exec, terminals, machineOf, children].some(fn => typeof fn !== "function"))
+    throw new Error("Invalid SDK control client dependencies.");
+
+  // Re-check identity after a master reload or a long-lived dialog.
+  function resolve(task) {
+    const { owner, session, id } = task ?? {};
+    const all = new Map(terminals().map(k => [k.address, k]));
+    const current = children(all.get(owner), all).find(c => c.owner === owner && c.id === id && c.session === session);
+    if (!current || typeof owner !== "string" || !/^t[0-9a-z]+$/.test(terminalId(owner)))
+      throw new Error("Task is no longer listed.");
+    return { owner, session, id, status: current.status };
+  }
+
+  async function send(current, action, extra) {
+    const args = ["-c", command, "gitui", action, current.session, current.id, terminalId(current.owner)];
+    if (extra !== undefined) args.push(extra);
+    const result = await exec("sh", args, { on: machineOf(current.owner), timeout: 5000 });
+    if (result.code !== 0) throw new Error(label(result.stderr).trim().slice(0, 240) || "Pi task is unavailable.");
+    let reply;
+    try { reply = JSON.parse(result.stdout); } catch { throw new Error("Invalid reply from Pi."); }
+    if (reply?.id !== current.id || !label(reply.status)) throw new Error("Invalid reply from Pi.");
+    if (Object.hasOwn(reply, "error")) {
+      if (typeof reply.error !== "string") throw new Error("Invalid reply from Pi.");
+      if (reply.error.trim()) {
+        const error = new Error(label(reply.error).trim().slice(0, 240));
+        error.reply = reply;
+        throw error;
+      }
+    }
+    return reply;
+  }
+
+  async function controlTask(task, verb, text) {
+    const current = resolve(task);
+    if (verb === "steer") {
+      if (current.status !== "running") throw new Error("任务未在执行。");
+      if (typeof text !== "string" || !text.trim()) throw new Error("请输入指令。");
+      const reply = await send(current, verb, JSON.stringify({ text }));
+      if (reply.ok !== true) throw new Error("Pi 未确认指令，请核对对话记录。");
+      return reply;
+    }
+    if (verb === "cancel" && !active(current.status)) throw new Error("Task has already ended.");
+    return send(current, verb);
+  }
+
+  async function controlRoom(task, action, payload = {}) {
+    const current = resolve(task);
+    if (!roomActions.has(action)) throw new Error(`Unknown discussion action: ${String(action)}.`);
+    if (action !== "room" && !active(current.status)) throw new Error("Task has already ended.");
+    return send(current, action, payloadJson(action, payload));
+  }
+
+  return { controlTask, controlRoom };
+}
+
+let configured;
+export function configureControlClient(dependencies) {
+  configured = createControlClient(dependencies);
+  return configured;
+}
+
+// The plugin binds its transport through sdk-task.js; tests and Node bind their own.
+async function client() {
+  if (configured) return configured;
+  const [{ exec, terminals }, { machineOf }] = await Promise.all([
+    import("herdr"),
+    import("./sheet-side/machines.js"),
+  ]);
+  configured = createControlClient({
+    exec: (...args) => exec(...args),
+    terminals: () => terminals(),
+    machineOf,
+  });
+  return configured;
+}
+
+export async function controlTask(task, verb, text) {
+  return (await client()).controlTask(task, verb, text);
+}
+
+export async function controlRoom(task, action, payload = {}) {
+  return (await client()).controlRoom(task, action, payload);
+}

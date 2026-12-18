@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img">
+  <title>水动力</title>
+  <defs>
+    <clipPath id="clip-river"><circle cx="32" cy="32" r="32"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip-river)">
+    <rect width="64" height="64" fill="#2E9E97"/>
+    <circle cx="32" cy="30" r="24" fill="#ffffff" opacity=".10"/>
+    <g fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" opacity=".2">
+      <path d="M-2 17c6-3 10-3 16 0s10 3 16 0"/>
+      <path d="M44 12c5-2.5 9-2.5 14 0s9 2.5 14 0"/>
+    </g>
+    <path d="M18.8 29C17.8 17 24 10 32 10s14.2 7 13.2 19l-2.5 8V26H21.3v11z" fill="#2A1D18"/>
+    <rect x="27" y="35" width="10" height="10" fill="#A96F48"/>
+    <path d="M7 64C8 53 16 47 26 45c3 3 9 3 12 0 10 2 18 8 19 19z" fill="#1E5F7A"/>
+    <path d="M27 45L32 50.5 37 45z" fill="#E87A4E"/>
+    <path d="M26.2 45L32 51.5 29 54 22.5 46.5z" fill="#28769A"/>
+    <path d="M37.8 45L32 51.5 35 54 41.5 46.5z" fill="#28769A"/>
+    <path d="M32 51.5V64" stroke="#123D52" stroke-width="1.2"/>
+    <circle cx="32" cy="55" r="1.3" fill="#F28C4A"/>
+    <ellipse cx="19.6" cy="28" rx="2.2" ry="3.2" fill="#B47B52"/>
+    <ellipse cx="44.4" cy="28" rx="2.2" ry="3.2" fill="#B47B52"/>
+    <path d="M32 13.5c-7.2 0-12.2 5.6-12.2 13 0 8 5.3 14.2 12.2 14.2s12.2-6.2 12.2-14.2c0-7.4-5-13-12.2-13z" fill="#C98A5F"/>
+    <path d="M20 28.5C19.2 17 24.8 11 32 11c7.4 0 12.8 6 12 17.5-.6-3.5-2-6-4.2-7.8-2.2-1.8-5.4-2.4-8.4-1.8-3.8.8-7.4 3-9.2 6.6-.8 1.6-1.6 2.6-2.2 3z" fill="#2A1D18"/>
+    <path d="M24 24.4c1.6-1.2 3.8-1 5.2.2" fill="none" stroke="#33221B" stroke-width="1.3" stroke-linecap="round"/>
+    <path d="M34.8 24.4c1.4-1.2 3.6-1.4 5.2-.2" fill="none" stroke="#33221B" stroke-width="1.3" stroke-linecap="round"/>
+    <ellipse cx="27.2" cy="27.8" rx="1.4" ry="1.7" fill="#2A1D18"/>
+    <ellipse cx="36.8" cy="27.8" rx="1.4" ry="1.7" fill="#2A1D18"/>
+    <path d="M27.2 26.4l-1-.9M36.8 26.4l1-.9" fill="none" stroke="#2A1D18" stroke-width=".9" stroke-linecap="round"/>
+    <circle cx="27.7" cy="27.2" r=".4" fill="#ffffff" opacity=".8"/>
+    <circle cx="37.3" cy="27.2" r=".4" fill="#ffffff" opacity=".8"/>
+    <path d="M31.8 29.8c-.6 1.3-.8 2.2.4 2.6" fill="none" stroke="#A96F48" stroke-width="1.1" stroke-linecap="round"/>
+    <circle cx="24.6" cy="31.8" r="2" fill="#B46A4C" opacity=".4"/>
+    <circle cx="39.4" cy="31.8" r="2" fill="#B46A4C" opacity=".4"/>
+    <path d="M28.8 34.9c1.2-.9 2.2-.6 3.2 0 1-.6 2-.9 3.2 0-.8 1.8-2 2.5-3.2 2.5s-2.4-.7-3.2-2.5z" fill="#B04C50"/>
+    <g fill="#2E211B">
+      <ellipse cx="21.4" cy="36.5" rx="3" ry="3.2"/>
+      <ellipse cx="20.6" cy="40.5" rx="3" ry="3.2"/>
+      <ellipse cx="21.2" cy="44.5" rx="2.9" ry="3.1"/>
+      <ellipse cx="20.5" cy="48.5" rx="2.7" ry="3"/>
+      <ellipse cx="21.1" cy="52.3" rx="2.4" ry="2.8"/>
+    </g>
+    <ellipse cx="21" cy="55.2" rx="2.2" ry="1.2" fill="#F28C4A"/>
+    <path d="M19.4 56.4c0 2.4 1.5 4 1.5 4s1.8-1.8 1.8-4.2z" fill="#2E211B"/>
+    <circle cx="44.6" cy="32.4" r="1.4" fill="#F2C14E"/>
+  </g>
+</svg>

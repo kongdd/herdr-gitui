@@ -4,6 +4,8 @@ import { checking, closeOverlay, nextCommand, props, theme } from "herdr";
 import { closeAgent, closeSubagents, paste } from "./address.js";
 import Tabs, { openApp } from "./tabs.js";
 import Changes from "./changes.js";
+import Legion from "./legion.js";
+import Discussion from "./discussion.js";
 import Menu from "./menu.js";
 import { SdkTask } from "./sdk-task.js";
 import { friday } from "./friday.js";
@@ -32,8 +34,10 @@ export default class GitUI extends View {
     const options = props();
     // Render live tabs and focus at the root; retained child views can keep stale selections.
     if (options?.sdkTask) { this.sdkTask = new SdkTask(options, cx); return; }
+    if (options?.discussion) { this.discussion = new Discussion(options, cx); return; }
     if (options?.part === "tabs") this.tabs = new Tabs(options, cx);
     else if (options?.part === "changes") this.changes = new Changes(cx);
+    else if (options?.part === "legion") this.legion = new Legion();
     else if (options?.target && (options.tab === "tab" || options.tab === "pane")) this.child = cx.new(Menu, options);
     else if (options?.sidebar === "sheet-side") this.side = new SheetSide(options, cx);
     const list = this.side?.agents;
@@ -54,8 +58,10 @@ export default class GitUI extends View {
 
   render(cx) {
     if (this.sdkTask) return this.sdkTask.render(theme());
+    if (this.discussion) return this.discussion.render(theme());
     if (this.tabs) return this.tabs.render(cx);
     if (this.changes) return this.changes.render(cx);
+    if (this.legion) return this.legion.render(theme());
     if (this.child) return this.child;
     if (this.side) return this.side.render();
     const options = props();

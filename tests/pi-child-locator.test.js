@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { piChildren, currentChild } from '../mods/gitui/sheet-side/pi-children.js';
+import { piChildren, currentChild, taskTree } from '../mods/gitui/sheet-side/pi-children.js';
 
 const member = { n: 1, agent: 'worker', task: 'Inspect', status: 'running', terminal: 't20' };
 const live = (address, parent) => ({ address, parent, state: 'live' });
@@ -27,6 +27,19 @@ test('resolve a bare child ID only on its parent machine and only with an exact 
   assert.deepEqual(piChildren(remote, all), []);
   all.delete(remoteChild.address);
   assert.deepEqual(piChildren(remote, all), []);
+});
+
+test('SDK reports must belong to an earlier task in the same terminal and session', () => {
+  const manager = { id: 'a', owner: 'mac/t1', session: 'first', n: 2 };
+  const child = { ...manager, id: 'b', parentId: 'a', n: 3 };
+  const tasks = [child, manager];
+  assert.deepEqual(taskTree(tasks), [{ ...manager, reports: [child] }]);
+  assert.equal(manager.reports, undefined);
+  assert.deepEqual(taskTree([child]), [child]); // A capped label may omit an ancestor.
+  for (const changed of [{ owner: 't1' }, { session: 'second' }, { n: 1 }, { parentId: 'b' }]) {
+    const rows = [manager, { ...child, ...changed }];
+    assert.deepEqual(taskTree(rows), rows);
+  }
 });
 
 test('skip stale and malformed records; only legacy entries can lack a real address', () => {

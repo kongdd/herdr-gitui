@@ -261,7 +261,7 @@ export default class Tabs {
       this.selectedIndex = active;
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
-    const enabled = shared("workspace.panels") ?? ["files", "changes"];
+    const enabled = shared("workspace.panels") ?? ["files", "changes", "legion"];
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -271,7 +271,7 @@ export default class Tabs {
     const right = compact ? 6 : 20;
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
-    const panels = enabled.filter(id => id === "files" || id === "changes");
+    const panels = enabled.filter(id => id === "files" || id === "changes" || id === "legion");
     const toolWidth = tabRoom < 300 ? 26 : 32;
     const audio = Boolean(friday.token);
     const playing = friday.playing || friday.localPlaying;
@@ -404,6 +404,7 @@ export default class Tabs {
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center().gap(4)
         .when(panels.includes("files"), el => el.child(panelButton("files", "Files", "mods/gitui/assets/file.svg")))
         .when(panels.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/gitui/assets/changes.svg")))
+        .when(panels.includes("legion"), el => el.child(panelButton("legion", "AI 军团", "mods/gitui/assets/legion.svg")))
         .children(Array.from(apps, ([id, label]) => appButton(id, label)))
         .child(tool("friday-audio", audioLabel, speaker, (_, cx) => friday.toggle(cx), audio))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()

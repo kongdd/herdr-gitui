@@ -17,6 +17,7 @@ globalThis.host = {
   props: () => popup.props, closeOverlay() {},
   theme: () => ({ background: '#ffffff', chrome: '#eeeeee', foreground: '#000000', muted: '#888888' }),
   layoutOptions: () => ({}), settings: () => ({ zoom: 1 }), shared() {},
+  agents: () => [{ address: 't1', app: 'pi', space: 's' }],
   terminals: () => terminals, panes: () => panes, keys: () => [], window: () => ({}),
   spaces: () => [{ id: 's', active: true, folder: folder ?? '/project', tabs }],
   exec: (cmd, args, options) => {
@@ -27,13 +28,13 @@ globalThis.host = {
   run: (...args) => calls.push(args),
 };
 const mocks = {
-  herdr: `export const { openOverlay, props, theme, closeOverlay, terminals, terminalRows, panes, run, appHome,
+  herdr: `export const { openOverlay, props, theme, closeOverlay, agents, terminals, terminalRows, panes, run, appHome,
     checking, nextCommand, exec, focused, hc, notify, spaces, layout, setShared, shared, keys, window,
     layoutOptions, settings, watchFolder } = globalThis.host;
     export const readTextFile = async () => 'new line\\n';`,
   'gpui-kit': 'export class View {} export const div = globalThis.element, image = div, svg = div, PathBuilder = div, Background = div;',
   'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = h_flex, ScrollHandle = h_flex,
-    InputState = h_flex, Input = h_flex, Scrollbar = { vertical: h_flex }, v_virtual_list = h_flex;`,
+    InputState = h_flex, Input = h_flex, TextView = { markdown: h_flex }, Scrollbar = { vertical: h_flex }, v_virtual_list = h_flex;`,
   './sheet-side/main.js': `export default class {
     render() { return globalThis.host.panes().find(p => p.focused)?.terminal; }
   } export const formatShortcut = () => "";`,
@@ -49,13 +50,14 @@ globalThis.element = () => new Proxy({}, {
     if (key === 'row') return target;
     return value => {
       if (key === 'id' && value.startsWith('tab-slot-')) tabSlots.push(target);
-      if (key === 'id' && /^(refresh-changes|stage-all|unstage-all|commit|staged-)/.test(value)) controls.set(value, target);
+      if (key === 'id' && /^(root-|t[12]:|details-|refresh-changes|stage-all|unstage-all|commit|staged-)/.test(value)) controls.set(value, target);
       target[key] = value;
       return el;
     };
   },
 });
-globalThis.element.new = globalThis.element.fill = globalThis.element;
+globalThis.element.new = globalThis.element.fill = globalThis.element.linear_gradient = globalThis.element;
+globalThis.window = { paint_path: globalThis.element };
 const { openAddressMenu, openHelper, paste, syncHelperViews } = await import('../mods/gitui/address.js');
 const { default: GitUI } = await import('../mods/gitui/main.js');
 const { openTabMenu } = await import('../mods/gitui/menu.js');
@@ -71,6 +73,59 @@ test('Agents reads live focus on each root render without a hover or timer', () 
 });
 
 const tabContext = { spawn() {}, timer: { every() {}, after() {} }, focus_handle: () => ({ focus() {} }) };
+
+test('Legion expands native seats and opens SDK leaves by owner, session and id', () => {
+  const labels = child => ({ 'gitui.children': JSON.stringify({ session: 'sess', children: [
+    { n: 1, status: 'running', task: 'inspect', ...child },
+  ] }) });
+  terminals = [
+    { address: 't1', state: 'live', labels: labels({ agent: 'worker', terminal: 't2' }) },
+    { address: 't2', parent: 't1', state: 'live', labels: labels({ agent: 'scout', backend: 'sdk', id: 'job' }) },
+  ];
+  popup = { props: { part: 'legion' } };
+  const view = new GitUI();
+  view.init({}, {});
+  const click = id => {
+    controls.clear();
+    view.render();
+    controls.get(id).on_click({}, { notify() {} });
+  };
+  click('root-t1');
+  click('root-t1');
+  assert.ok(!controls.has('t1:worker:sess:1'));
+  click('t1:worker:sess:1');
+  assert.ok(!controls.has('t2:scout:sess:job'));
+  click('t2:scout:sess:job');
+  click('details-t2:scout');
+  const { owner, session, id } = popup.props.sdkTask;
+  assert.deepEqual([owner, session, id], ['t2', 'sess', 'job']);
+});
+
+test('Legion expands SDK reports under their manager without changing the transport owner', () => {
+  const sdk = (n, id, parentId) => ({
+    n, id, parentId, agent: 'worker', backend: 'sdk', status: 'running', task: 'analyse',
+  });
+  const children = [sdk(3, 'leaf', 'middle'), sdk(2, 'middle', 'root'), sdk(1, 'root')];
+  const snapshot = JSON.stringify({ session: 'sess', children });
+  terminals = [{ address: 't1', state: 'live', labels: { 'gitui.children': snapshot } }];
+  popup = { props: { part: 'legion' } };
+  const view = new GitUI();
+  view.init({}, {});
+  const click = id => {
+    controls.clear();
+    view.render();
+    assert.ok(controls.has(id), id);
+    controls.get(id).on_click({}, { notify() {} });
+  };
+  click('t1:worker:sess:root');
+  assert.ok(!controls.has('t1:worker:sess:middle'));
+  click('t1:root:worker:sess:middle');
+  assert.ok(!controls.has('t1:root:middle:worker:sess:leaf'));
+  click('t1:root:middle:worker:sess:leaf');
+  click('details-t1:root:middle:worker');
+  const { owner, session, id, parentId } = popup.props.sdkTask;
+  assert.deepEqual([owner, session, id, parentId], ['t1', 'sess', 'leaf', 'middle']);
+});
 
 function changesView() {
   popup = { props: { part: 'changes', bare: true } };

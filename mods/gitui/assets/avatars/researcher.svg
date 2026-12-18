@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img">
+  <title>科研</title>
+  <defs>
+    <clipPath id="clip-researcher"><circle cx="32" cy="32" r="32"/></clipPath>
+  </defs>
+  <g clip-path="url(#clip-researcher)">
+    <rect width="64" height="64" fill="#7C5FB0"/>
+    <circle cx="32" cy="30" r="24" fill="#ffffff" opacity=".10"/>
+    <g opacity=".26" stroke="#ffffff" stroke-width="1.3" fill="none">
+      <path d="M50 13l5.5-2M50 13l2 5.5M50 13l-4.5-3"/>
+      <path d="M9 17l4.5-2.5v5L9 22l-4.5-2.5v-5z"/>
+    </g>
+    <g fill="#ffffff" opacity=".34">
+      <circle cx="50" cy="13" r="1.6"/>
+      <circle cx="55.5" cy="11" r="1.2"/>
+      <circle cx="52" cy="18.5" r="1.2"/>
+      <circle cx="45.5" cy="10" r="1.2"/>
+    </g>
+    <circle cx="32" cy="9.3" r="5.2" fill="#241C1A"/>
+    <path d="M18.8 28C17.8 16 24 9.5 32 9.5S46.2 16 45.2 28l-2.3 7V26H21.2v10z" fill="#241C1A"/>
+    <rect x="27" y="35" width="10" height="10" fill="#D8AC83"/>
+    <path d="M7 64C8 53 16 47 26 45c3 3 9 3 12 0 10 2 18 8 19 19z" fill="#F2F4F7"/>
+    <path d="M27.2 45L32 51.5 36.8 45z" fill="#2E9E97"/>
+    <path d="M26.2 45L32 52.2 29 55 22.5 46.5z" fill="#DCE2E9"/>
+    <path d="M37.8 45L32 52.2 35 55 41.5 46.5z" fill="#DCE2E9"/>
+    <path d="M32 52.2V64" stroke="#D9E0E7" stroke-width="1.2"/>
+    <rect x="43" y="53" width="4.2" height="5.2" rx="1" fill="#E8EDF2" stroke="#B7C2CE" stroke-width=".7"/>
+    <rect x="43.8" y="53.8" width="2.6" height="1.4" rx=".4" fill="#2E9E97"/>
+    <path d="M43.8 56.4h2.6" stroke="#AAB6C3" stroke-width=".7" stroke-linecap="round"/>
+    <ellipse cx="19.6" cy="28" rx="2.2" ry="3.2" fill="#E4B98F"/>
+    <ellipse cx="44.4" cy="28" rx="2.2" ry="3.2" fill="#E4B98F"/>
+    <path d="M32 13.5c-7.2 0-12.2 5.6-12.2 13 0 8 5.3 14.2 12.2 14.2s12.2-6.2 12.2-14.2c0-7.4-5-13-12.2-13z" fill="#F3C9A2"/>
+    <path d="M19.2 27C18.4 16 24 9.5 32 9.5S45.6 16 44.8 27c-.8-3.4-2.4-5.6-4.8-7-2.2-1.3-4.8-2-8-2s-5.8.7-8 2c-2.4 1.4-4 3.6-4.8 7z" fill="#241C1A"/>
+    <path d="M24.1 23.6c1.5-.9 3.7-.8 5.1.2" fill="none" stroke="#2E2420" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M34.8 23.6c1.4-1 3.6-1.1 5.1-.2" fill="none" stroke="#2E2420" stroke-width="1.2" stroke-linecap="round"/>
+    <rect x="22.6" y="25.2" width="8" height="6" rx="2.4" fill="#ffffff" fill-opacity=".14" stroke="#3A3644" stroke-width="1.3"/>
+    <rect x="33.4" y="25.2" width="8" height="6" rx="2.4" fill="#ffffff" fill-opacity=".14" stroke="#3A3644" stroke-width="1.3"/>
+    <path d="M30.6 27.6h2.8M22.6 27l-2.4-.6M41.4 27l2.4-.6" fill="none" stroke="#3A3644" stroke-width="1.3"/>
+    <ellipse cx="27" cy="28.3" rx="1.15" ry="1.4" fill="#2A211E"/>
+    <ellipse cx="37" cy="28.3" rx="1.15" ry="1.4" fill="#2A211E"/>
+    <path d="M31.8 30c-.6 1.2-.8 2 .3 2.4" fill="none" stroke="#C9906A" stroke-width="1.1" stroke-linecap="round"/>
+    <circle cx="24.8" cy="32" r="1.8" fill="#E39A7E" opacity=".4"/>
+    <circle cx="39.2" cy="32" r="1.8" fill="#E39A7E" opacity=".4"/>
+    <path d="M28.8 34.5c1.2-.7 2-.5 3.2 0 1.2-.5 2-.7 3.2 0-.8 1.8-2.1 2.5-3.2 2.5s-2.4-.7-3.2-2.5z" fill="#B65A62"/>
+    <circle cx="19.5" cy="32.2" r="1.4" fill="#F4ECDD"/>
+    <circle cx="44.5" cy="32.2" r="1.4" fill="#F4ECDD"/>
+  </g>
+</svg>
