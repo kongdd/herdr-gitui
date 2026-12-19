@@ -1,0 +1,3 @@
+[submodule "pi-subagents-lite"]
+	path = pi-subagents-lite
+	url = https://github.com/kongdd/pi-subagents-lite.git
