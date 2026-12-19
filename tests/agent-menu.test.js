@@ -31,11 +31,11 @@ globalThis.host = {
 const mocks = {
   herdr: `export const { openOverlay, props, theme, closeOverlay, agents, terminals, terminalRows, panes, run, appHome,
     checking, nextCommand, exec, focused, hc, notify, spaces, layout, setShared, shared, keys, window,
-    layoutOptions, settings, watchFolder } = globalThis.host;
+    layoutOptions, settings, watchFolder, pickFolder, writeTextFile } = globalThis.host;
     export const readTextFile = async () => 'new line\\n';`,
   'gpui-kit': 'export class View {} export const div = globalThis.element, image = div, svg = div, PathBuilder = div, Background = div;',
   'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = h_flex, ScrollHandle = h_flex,
-    InputState = h_flex, Input = h_flex, TextView = { markdown: h_flex }, Scrollbar = { vertical: h_flex }, v_virtual_list = h_flex;`,
+    InputState = h_flex, Input = h_flex, Textarea = h_flex, TextareaState = h_flex, TextView = { markdown: h_flex }, Scrollbar = { vertical: h_flex }, v_virtual_list = h_flex;`,
   './sheet-side/main.js': `export default class {
     render() { return globalThis.host.panes().find(p => p.focused)?.terminal; }
   } export const formatShortcut = () => "";`,

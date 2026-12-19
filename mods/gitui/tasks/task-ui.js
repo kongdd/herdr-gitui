@@ -16,5 +16,6 @@ export function avatar(symbol, color, size) {
 }
 
 export function showSdkTask(task) {
-  openOverlay({ mod: "gitui", kind: "dialog", width: 720, height: 560, props: { sdkTask: task } });
+  // The host fixes the overlay size on open. Resize its content, not the live task view.
+  openOverlay({ mod: "gitui", kind: "dialog", frame: "none", width: 1, height: 1, props: { sdkTask: task } });
 }

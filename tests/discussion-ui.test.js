@@ -117,6 +117,8 @@ globalThis.host = {
   settings: () => ({ zoom: 1, font_size: 12 }),
   watchFolder: () => ({ cancel() {}, then() {} }),
   readTextFile: async () => null,
+  pickFolder: async () => null,
+  writeTextFile: async () => {},
   machines: () => [],
   setAgentOrder: () => {},
 };
@@ -131,7 +133,7 @@ const theme = {
 const mocks = {
   herdr: `export const { openOverlay, closeOverlay, props, theme, checking, nextCommand, agents, terminals,
     spaces, panes, focused, exec, run, hc, notify, appHome, terminalRows, layout, setShared, shared, keys,
-    window, layoutOptions, settings, watchFolder, readTextFile, machines, setAgentOrder } = globalThis.host;`,
+    window, layoutOptions, settings, watchFolder, readTextFile, pickFolder, writeTextFile, machines, setAgentOrder } = globalThis.host;`,
   "gpui-kit": `export class View {} export const div = globalThis.element, svg = globalThis.svg,
     image = globalThis.image, PathBuilder = globalThis.PathBuilderMock,
     Background = { linear_gradient: () => ({}), solid: () => ({}) };`,

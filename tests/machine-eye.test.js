@@ -11,6 +11,7 @@ let order;
 globalThis.host = {
   checking: () => !globalThis.active, spaces: () => [], panes: () => [], focused: () => null,
   exec: (...args) => globalThis.gitExec(...args), notify: event => globalThis.toast(event),
+  pickFolder: async () => globalThis.folder, writeTextFile: async (...args) => globalThis.save(...args),
   shared: key => settings.get(key), setShared: (key, value) => settings.set(key, value),
   agents: () => agents, layoutOptions: () => globalThis.options ?? {}, setAgentOrder: list => { order = list; },
   terminals: () => terminals, openOverlay: spec => { globalThis.dialog = spec; },
@@ -33,11 +34,13 @@ globalThis.element = () => new Proxy({}, {
 });
 const mocks = {
   herdr: `export const { agents, terminals, panes, focused, spaces, machines, hc, run, shared, layout,
-    setShared, setAgentOrder, window, layoutOptions, checking, openOverlay, closeOverlay, exec, notify, watchFolder } = globalThis.host`,
+    setShared, setAgentOrder, window, layoutOptions, checking, openOverlay, closeOverlay, exec, notify, watchFolder, pickFolder, writeTextFile } = globalThis.host;
+    export const settings = () => ({ zoom: 2 });`,
   'gpui-kit': 'export const div = globalThis.element, svg = div;',
   'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = { new: id => h_flex().id(id) },
     TextView = { markdown: (id, text) => h_flex().id(id).child(text) }, Input = { new: h_flex },
-    InputState = { new: () => ({ text: '', on(key, fn) { this[key] = fn; }, value() { return this.text; }, set_value(v) { this.text = v; } }) },
+    InputState = { new: () => ({ text: '', on(key, fn) { this[key] = fn; }, value() { return this.text; },
+      set_value(v) { this.text = v; }, set_auto_grow() {}, focus() {} }) }, Textarea = Input, TextareaState = InputState,
     ScrollHandle = { new: () => ({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 0 }),
       content_size: () => ({ height: 0 }), scroll_to_item(index) { this.last = index; } }) };`,
 };
@@ -221,6 +224,7 @@ test('machine eyes appear on hover and filter counts, pins, helpers and rail ind
 });
 
 const { SdkTask, controlTask } = await import('../mods/gitui/tasks/sdk-task.js');
+const focus_handle = () => ({ focus() {} });
 const sdk = (n, status = 'running') => ({
   n, status, backend: 'sdk', id: 'worker-' + n, agent: 'reviewer', task: '核对引文 ' + n,
   contextPercent: 0, turns: 4, action: 'read article.md',
@@ -338,7 +342,7 @@ test('SDK chat steers once, ignores stale polls and keeps a rejected draft', asy
   const { publish } = sdkParent(t, 'mac/t1', [task]);
   const calls = [], tasks = [];
   let poll;
-  const cx = { notify() {}, spawn(fn) { tasks.push(fn(cx)); }, timer: { every(_, fn) { poll = fn; } } };
+  const cx = { focus_handle, notify() {}, spawn(fn) { tasks.push(fn(cx)); }, timer: { every(_, fn) { poll = fn; } } };
   const stale = Promise.withResolvers();
   const response = data => ({ code: 0, stdout: JSON.stringify({ id: task.id, status: 'running', ...data }) });
   globalThis.gitExec = (_, args) => {
@@ -349,7 +353,6 @@ test('SDK chat steers once, ignores stale polls and keeps a rejected draft', asy
   };
   const view = new SdkTask({ sdkTask: { ...task, owner: 'mac/t1', session: 'abc123' } }, cx);
   await tasks[0];
-  assert.equal(view.page, 'chats');
   poll(cx);
   const text = '请换思路；$(echo literal)';
   view.input.set_value(text);
@@ -377,7 +380,7 @@ test('SDK task controls follow the confirmed flow state; old servers offer no un
   const task = sdk(1);
   sdkParent(t, 'mac/t1', [task]);
   const tasks = [], calls = [];
-  const cx = { notify() {}, spawn(fn) { tasks.push(fn(cx)); } };
+  const cx = { focus_handle, notify() {}, spawn(fn) { tasks.push(fn(cx)); } };
   let flow = 'running';
   globalThis.gitExec = (_, args) => {
     const action = args[3];
@@ -396,6 +399,11 @@ test('SDK task controls follow the confirmed flow state; old servers offer no un
   };
   const flush = async () => { while (tasks.length) await tasks.shift(); };
   await flush();
+  assert.ok(button('composer'));
+  assert.equal(button('send').on_click, undefined);
+  assert.equal(button('interrupt'), undefined);
+  view.input.set_value('  ');
+  assert.equal(button('interrupt'), undefined);
   button('pause').on_click({}, cx);
   await flush();
   assert.equal(button('interrupt'), undefined);
@@ -404,6 +412,7 @@ test('SDK task controls follow the confirmed flow state; old servers offer no un
   await flush();
   const text = '停止旧计划';
   view.input.set_value(text);
+  assert.equal(typeof button('send').on_click, 'function');
   const interrupt = button('interrupt');
   interrupt.on_click({}, cx);
   interrupt.on_click({}, cx);
@@ -423,6 +432,179 @@ test('SDK task controls follow the confirmed flow state; old servers offer no un
   assert.ok(button('send'));
 });
 
+test('completed SDK tasks show the report once, preserving Markdown and the longer preview tail', () => {
+  globalThis.active = false;
+  const sdkTask = {
+    ...sdk(2, 'completed'), task: '整理目录…', answer: '## Completed 目录： ``` a/ b/ ``` 测试通过。',
+    chats: [
+      { index: 0, role: 'user', text: 'Task: 整理目录并测试' },
+      { index: 1, role: 'assistant', text: '正在检查。' },
+      { index: 3, role: 'assistant', text: '## Completed\n\n目录：\n```\na/\nb/\n```\n测试…' },
+    ],
+    tools: [{ index: 2, name: 'bash', command: 'npm test', status: 'done', turn: 1 }],
+  };
+  const view = new SdkTask({ sdkTask }, { focus_handle });
+  controls.clear();
+  view.render({});
+  assert.equal(controls.get('sdk-prompt').child, '整理目录并测试');
+  assert.equal(controls.get('sdk-body').child, '目录：\n```\na/\nb/\n```\n测试通过。');
+  assert.equal(controls.get('sdk-body').scrollable, false);
+  assert.equal(controls.get('sdk-feed').children.length, 6); // prompt, reply, tools, report, copy, end
+  assert.equal(view.chat.feed.last, undefined);
+});
+
+test('SDK outline jumps to message and section rows, ignoring headings inside code', () => {
+  globalThis.active = false;
+  const sdkTask = {
+    ...sdk(2, 'completed'),
+    answer: '概述\n\n## 修改\n```sh\n# 注释\n## Open issues - 原样保留\n```\n\n## 验证\n通过',
+    chats: [{ index: 2, role: 'user', text: '请验证', delivery: 'delivered' }],
+    tools: [{ index: 1, name: 'bash', turn: 1, status: 'done' }],
+  };
+  const view = new SdkTask({ sdkTask }, { focus_handle });
+  const timers = new Map();
+  const cx = { notify() {}, timer: { after(ms, fn) {
+    timers.set(ms, fn);
+    return { cancel() { timers.delete(ms); } };
+  } } };
+  const draw = () => { controls.clear(); view.render({ accent: '#0077ff' }); };
+  const click = id => controls.get('sdk-' + id).on_click({}, cx);
+  draw();
+  controls.get('sdk-outline').on_hover(true, cx);
+  draw();
+  assert.deepEqual(controls.get('sdk-links').children.map(el => el.row.id),
+    ['sdk-jump-0', 'sdk-jump-2', 'sdk-jump-4', 'sdk-jump-5']);
+  assert.equal(controls.get('sdk-body-1').child, '## 修改\n```sh\n# 注释\n## Open issues - 原样保留\n```');
+  click('fold-1');
+  draw();
+  const { feed } = view.chat;
+  feed.viewport_size = () => ({ height: 120 });
+  feed.content_size = () => ({ height: 400 });
+  for (let i = 0; i < 6; i++) controls.get(`sdk-row-${i}`).on_size_change({ height: 100 }, cx);
+  feed.offset = () => ({ y: 202 });
+  controls.get('sdk-feed').on_scroll_wheel({}, cx);
+  timers.get(32)(cx);
+  assert.equal(view.chat.current, 4);
+  click('jump-5');
+  assert.equal(view.chat.open, false);
+  assert.equal(feed.last, 5);
+  draw();
+  assert.equal(controls.get('sdk-feed').children[5].row.mb, -120);
+  assert.equal(controls.get('sdk-row-5').bg, '#0077ff16');
+  timers.get(900)(cx);
+  draw();
+  assert.equal(controls.get('sdk-row-5').bg, undefined);
+  click('search');
+  draw();
+  click('previous');
+  assert.equal(feed.last, 2);
+  view.search.set_value('验证');
+  view.search.change({}, cx);
+  click('next');
+  assert.equal(feed.last, 2);
+  view.search.submit({}, cx);
+  assert.equal(feed.last, 5);
+  draw();
+  assert.equal(controls.get('sdk-body-2').highlight_range, 3);
+  click('top');
+  assert.equal(view.chat.feed.last, 0);
+  draw();
+  click('latest');
+  draw();
+  assert.equal(view.chat.feed.last, controls.get('sdk-feed').children.length - 1);
+  assert.equal(view.chat.current, 5);
+  assert.equal(view.chat.rail.last, 3);
+});
+
+test('SDK window resize keeps the draft and row, quoting never sends, and failures filter independently', () => {
+  globalThis.active = false;
+  const sdkTask = {
+    ...sdk(1), canSteer: true, flow: 'running',
+    chats: [{ index: 1, role: 'assistant', text: '第一行\n第二行' }],
+    tools: ['done', 'failed'].map((status, i) => ({ index: i + 2, name: 'bash', command: 'pwd', status })),
+  };
+  const timers = new Map();
+  const cx = { focus_handle, notify() {}, stop_propagation() {}, timer: { after(ms, fn) { timers.set(ms, fn); } } };
+  const view = new SdkTask({ sdkTask }, cx);
+  const draw = () => { controls.clear(); view.render({}); };
+  const click = id => controls.get('sdk-' + id).on_click({}, cx);
+  view.input.set_value('原有草稿');
+  draw();
+  controls.get('sdk-row-1').on_hover(true, cx);
+  draw();
+  click('quote-1');
+  assert.equal(view.input.value(), '原有草稿\n\n> 第一行\n> 第二行\n\n');
+  click('failed-1');
+  draw();
+  assert.equal(controls.has('sdk-command-1'), false);
+  assert.equal(controls.has('sdk-command-2'), true);
+  click('failed-1');
+  draw();
+  assert.equal(controls.has('sdk-command-1'), true);
+  view.chat.heights = [100, 200, 100];
+  view.chat.feed.offset = () => ({ y: 150 });
+  view.chat.feed.content_size = () => ({ height: 400 });
+  click('expand');
+  draw();
+  assert.equal(controls.get('sdk-task').max_w, undefined);
+  view.chat.heights[1] = 120;
+  timers.get(32)(cx);
+  assert.deepEqual(view.chat.align, { index: 1, into: 30 });
+  click('expand');
+  draw();
+  assert.equal(controls.get('sdk-task').max_w, 800);
+  assert.match(view.input.value(), /^原有草稿/);
+  assert.equal(controls.has('sdk-command-1'), true);
+});
+
+test('SDK keyboard search closes separately and Markdown export creates a new local file', async t => {
+  globalThis.active = false;
+  const tasks = [], saves = [];
+  globalThis.save = (...args) => saves.push(args);
+  globalThis.toast = () => {};
+  t.after(() => { delete globalThis.folder; delete globalThis.save; delete globalThis.toast; });
+  const cx = { focus_handle, notify() {}, stop_propagation() {}, spawn(fn) { tasks.push(fn(cx)); } };
+  const sdkTask = { ...sdk(1, 'completed'), answer: '概述\n\n## 检查\n通过' };
+  const view = new SdkTask({ sdkTask }, cx);
+  const draw = () => { controls.clear(); view.render({}); };
+  const key = keystroke => controls.get('sdk-task').on_key_down({ keystroke }, cx);
+  draw();
+  key('cmd-f');
+  assert.equal(view.searching, true);
+  key('escape');
+  assert.equal(view.searching, false);
+  controls.get('sdk-more').on_click({}, cx);
+  draw();
+  controls.get('sdk-export').on_click({}, cx);
+  await Promise.all(tasks);
+  assert.equal(saves.length, 0);
+  globalThis.folder = '/chosen';
+  controls.get('sdk-export').on_click({}, cx);
+  await Promise.all(tasks);
+  assert.equal(saves.length, 1);
+  const [path, text, expected] = saves[0];
+  assert.match(path, /^\/chosen\/task-1-\d+\.md$/);
+  assert.equal(text, '# 任务 #1（已加载的消息预览）\n\n## 用户\n\n核对引文 1\n\n## 助手\n\n概述\n\n## 检查\n通过\n');
+  assert.equal(expected, null);
+});
+
+test('an earlier reply stays before later instructions and tools in the SDK conversation', () => {
+  globalThis.active = false;
+  const sdkTask = {
+    ...sdk(1), answer: '正在检查。',
+    chats: [
+      { index: 1, role: 'assistant', text: '正在检查。' },
+      { index: 3, role: 'user', delivery: 'queued', text: '先检查测试。' },
+    ],
+    tools: [{ index: 2, name: 'bash', turn: 1, status: 'running' }],
+  };
+  const view = new SdkTask({ sdkTask }, { focus_handle });
+  controls.clear();
+  view.render({});
+  assert.deepEqual(controls.get('sdk-links').children.map(el => el.row.id),
+    ['sdk-jump-0', 'sdk-jump-1', 'sdk-jump-4']);
+});
+
 test('SDK rows inspect the correct remote owner and cancel only after explicit confirmation', async t => {
   globalThis.active = true;
   sdkParent(t, 'mac/t1', [sdk(2), sdk(3)]);
@@ -437,7 +619,7 @@ test('SDK rows inspect the correct remote owner and cancel only after explicit c
   row.container.on_click();
   assert.equal(globalThis.dialog.kind, 'dialog');
   const tasks = [], calls = [], clips = [];
-  const cx = { notify() {}, spawn(fn) { tasks.push(fn(cx)); }, write_to_clipboard(s) { clips.push(s); } };
+  const cx = { focus_handle, notify() {}, spawn(fn) { tasks.push(fn(cx)); }, write_to_clipboard(s) { clips.push(s); } };
   globalThis.gitExec = (...args) => {
     calls.push(args);
     return { code: 0, stdout: JSON.stringify({
@@ -462,40 +644,39 @@ test('SDK rows inspect the correct remote owner and cancel only after explicit c
   assert.equal(button('model').child, 'local/worker → backup/worker（待切换）');
   delete view.task.nextModel;
   delete view.task.quotaPaused;
-  click('tab-tools');
-  assert.equal(button('tools').children.length, 1);
+  assert.equal(button('body').child, 'checked');
+  assert.equal(button('command-1'), undefined);
+  click('fold-1');
   assert.equal(button('command-1').child, 'git status pwd');
-  assert.equal(button('body'), undefined);
-  click('tab-chats');
-  assert.equal(button('chats').children.length, 3);
   assert.equal(button('command-1').tooltip, 'git status\npwd');
   view.task.tools = Array.from({ length: 9 }, (_, i) => ({ ...view.task.tools[0], index: i + 1 }));
   view.task.toolCount = 9;
   view.task.chats[0].index = 0;
   view.task.chats[1].index = 10;
-  assert.equal(button('chats').children.length, 2 + 6 + 1);
-  assert.equal(button('command-7'), undefined);
-  click('fold-chats-1');
-  assert.equal(button('chats').children.length, 2 + 9 + 1);
-  click('tab-tools');
-  assert.equal(button('tools').children.length, 6 + 1);
-  click('tab-chats');
-  click('fold-chats-1');
-  assert.equal(button('command-7'), undefined);
-  assert.equal(button('tools'), undefined);
-  click('tab-result');
+  assert.equal(button('command-9').child, 'git status pwd');
+  click('fold-1');
+  assert.equal(button('command-9'), undefined);
   assert.deepEqual(calls[0][1].slice(-4), ['status', 'abc123', 'worker-2', 't1']);
   assert.equal(calls[0][2].on, 'mac');
+  assert.equal(button('copy'), undefined);
+  assert.equal(button('cancel'), undefined);
+  click('more');
   click('copy');
   assert.deepEqual(clips, ['/tasks 2']);
   const report = '## Verdict REQUEST_CHANGES ## By severity ### Major - `a.js:1` — 需修复。 ### Minor / Nit - 无。';
   view.task.answer = report;
-  assert.equal(button('body').child, '### Major\n- `a.js:1` — 需修复。\n\n### Minor / Nit\n- 无。');
+  assert.equal(button('body').child, '### Major\n- `a.js:1` — 需修复。');
+  assert.equal(button('body-1').child, '### Minor / Nit\n- 无。');
   assert.equal(button('body').raw_html, false);
   click('answer');
   assert.equal(clips.at(-1), report);
   click('cancel');
   assert.equal(calls.length, 1);
+  button('menu').on_mouse_down_out({}, cx);
+  assert.equal(button('cancel'), undefined);
+  click('more');
+  assert.equal(button('cancel').child, '取消任务');
+  click('cancel');
   assert.equal(button('cancel').child, '确认取消');
   click('cancel');
   await Promise.all(tasks);
