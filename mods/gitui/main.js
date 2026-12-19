@@ -1,4 +1,4 @@
-import { View } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, closeOverlay, nextCommand, props, theme } from "herdr";
 import { closeAgent, closeSubagents, paste } from "./agents/address.js";
@@ -24,12 +24,20 @@ function agentMenu(t, options) {
       });
   };
 
-  const items = [options.manager
-    ? item("task-details", "Task Details", () => showSdkTask(options.manager))
-    : item("copy-address", "Copy Address", cx => cx.write_to_clipboard(hcAddress))];
+  const copyItem = (id, label, address) => item(id, label, cx => cx.write_to_clipboard(address))
+    .justify_between().child(div().text_size(11).text_color(t.muted).child(address));
+  const localAddress = hcAddress.slice(hcAddress.lastIndexOf("/") + 1);
+  const addressItems = hcAddress.includes("/")
+    ? [copyItem("copy-address", "Copy Address", hcAddress), copyItem("copy-address-local", "Copy Address Local", localAddress)]
+    : [copyItem("copy-address-local", "Copy Address Local", localAddress)];
+  const items = options.manager
+    ? [item("task-details", "Task Details", () => showSdkTask(options.manager))]
+    : addressItems;
+  if (parent || tab) items.push(item("close-agent", "Close Agent", () => closeAgent(options)));
   const hasChildren = options.children?.length || options.sdk?.length;
   items.push(item("close-subagents", "Close Subagents", hasChildren && (cx => closeSubagents(options, cx))));
-  if (parent || tab) items.push(item("close-tab", "Close", () => closeAgent(options)));
+  const hasDead = options.dead?.length;
+  items.push(item("close-dead-subagents", "Close Subagents Dead", hasDead && (cx => closeSubagents(options, cx, true))));
   return v_flex().w_full().p(5).bg(t.popover).text_size(12.8).children(items);
 }
 

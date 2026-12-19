@@ -11,6 +11,25 @@ export function sdkState(status) {
   return status === "completed" ? "done" : "idle";
 }
 
+export function isDead(task, now = Date.now()) {
+  const activity = task.observedActivity ?? task.lastActivity;
+  return task.status !== "pending" && task.protectedFromCleanup !== true && Number.isSafeInteger(activity)
+    && activity > 0 && now - activity > 15 * 60_000;
+}
+
+// Remote timestamps use the publisher's clock; only elapsed local observation is safe.
+const observations = new Map();
+function observedActivity(key, child) {
+  const signature = JSON.stringify([child.lastActivity, child.status, child.protectedFromCleanup]);
+  let observation = observations.get(key);
+  if (!observation || observation.signature !== signature) {
+    observation = { signature, at: Date.now() };
+    observations.set(key, observation);
+    if (observations.size > 10_000) observations.delete(observations.keys().next().value);
+  }
+  return observation.at;
+}
+
 export function piChildren(parent, terminals) {
   if (parent?.state !== "live") return [];
   const label = parent.labels?.["gitui.children"];
@@ -26,6 +45,14 @@ export function piChildren(parent, terminals) {
         || ![agent, task, status, action, elapsed].every(value => typeof value === "string") || !Number.isFinite(turns)) return [];
     const percent = Number.isInteger(contextPercent) && contextPercent >= 0 && contextPercent <= 100 ? contextPercent : undefined;
     const progress = { n, agent, status, task, action, turns, elapsed, session: snapshot.session, contextPercent: percent };
+
+    if (Number.isSafeInteger(child.lastActivity) && child.lastActivity > 0) {
+      progress.lastActivity = child.lastActivity;
+      if (parent.address.includes("/")) {
+        progress.observedActivity = observedActivity(`${parent.address}/${snapshot.session}/${child.id ?? n}`, child);
+      }
+    }
+    if (child.protectedFromCleanup === true) progress.protectedFromCleanup = true;
 
     // SDK tasks can outlive execution, but never own a Herdr terminal.
     if (child.backend === "sdk") {

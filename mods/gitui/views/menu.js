@@ -69,6 +69,7 @@ export default class Menu extends View {
       })
       .children(rows.map(([label, icon, command, args], i) => {
         const key = bindings.find(k => k.action === command || k.action === `${command}:${args.direction}`);
+        const hint = command === "copy" ? args.terminal : formatShortcut(key?.keys, mac);
         return v_flex()
           .when(i > 0 && command.endsWith(".close"), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
           .child(h_flex().id(`mi-${i}`).h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground)
@@ -76,7 +77,7 @@ export default class Menu extends View {
             .on_click((_, cx) => choose(i, cx))
             .child(svg(`mods/workspace-chrome/${icon}.svg`).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().child(label))
-            .child(div().text_size(11).text_color(t.dim).child(formatShortcut(key?.keys, mac))));
+            .child(div().text_size(11).text_color(t.dim).child(hint)));
       }));
   }
 }

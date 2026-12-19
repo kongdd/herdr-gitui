@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="960" viewBox="0 0 1600 960" role="img" aria-labelledby="title desc">
   <title id="title">主 Pi 的子代理管理：派工、复用与新招募</title>
-  <desc id="desc">展示主 Pi（Master）如何派工：已实现的手动续接旧成员或按角色模板新开独立会话，拟建的自动选人（先筛角色、项目权限、空闲与上下文余量，再由 Master 判断相关性与验收质量）；任务进入共享 SDK 并发池与临时编队，完成后回报主 Pi、保留检查点并释放会话；拟建：任务完成后连续空闲 20 分钟，成员上下文脱水存入 SQLite；再次获选时核对权限和版本，按需复活。执行中 5 分钟无进展另行干预。</desc>
+  <desc id="desc">展示主 Pi 派工与检查点恢复：普通 SDK worker、scout 默认自动匹配，reuse:false 强制新开，独立复核、编队与讨论除外；可复用的普通检查点空闲 15 分钟脱水到 SQLite，跨会话按需恢复。本轮功能待联调验证；执行中 5 分钟无进展另行干预。</desc>
 
   <defs>
     <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
@@ -18,7 +18,7 @@
   <!-- 页眉 -->
   <g font-family="PingFang SC, Helvetica Neue, Noto Sans CJK SC, sans-serif" fill="#163641">
     <text x="44" y="56" font-size="26" font-weight="700">主 Pi 的子代理管理：派工、复用与新招募</text>
-    <text x="44" y="84" font-size="13" fill="#4a626e">AI 军团 · 当前实现与拟建　｜　Herdr-GitUI × pi-subagents-lite</text>
+    <text x="44" y="84" font-size="13" fill="#4a626e">AI 军团 · 当前实现与验证边界　｜　Herdr-GitUI × pi-subagents-lite</text>
     <line x1="44" y1="104" x2="1556" y2="104" stroke="#ccdbdf" stroke-width="1"/>
   </g>
 
@@ -28,7 +28,7 @@
     <line x1="1112" y1="56" x2="1158" y2="56" stroke="#006d68" stroke-width="2.2" stroke-linecap="round"/>
     <text x="1168" y="60.5" font-size="12.5" fill="#163641">已实现</text>
     <line x1="1278" y1="56" x2="1324" y2="56" stroke="#b26a00" stroke-width="2.2" stroke-dasharray="6 4" stroke-linecap="round"/>
-    <text x="1334" y="60.5" font-size="12.5" fill="#925000">拟建（尚未实现）</text>
+    <text x="1334" y="60.5" font-size="12.5" fill="#925000">待联调验证</text>
   </g>
 
   <!-- 用户 / Herdr-GitUI -->
@@ -44,7 +44,7 @@
     <text x="60" y="402" font-size="11.5" fill="#163641"><tspan font-family="Menlo, monospace" font-size="11" fill="#006d68">/taskmodel</tspan><tspan> 换模</tspan></text>
 
     <rect x="56" y="430" width="141" height="48" rx="8" fill="#fdf4e6" stroke="#b26a00" stroke-width="1.2" stroke-dasharray="5 4"/>
-    <text x="126.5" y="459" text-anchor="middle" font-size="11.5" fill="#925000">验收评价（拟建）</text>
+    <text x="126.5" y="459" text-anchor="middle" font-size="11.5" fill="#925000">查看交付结果</text>
   </g>
 
   <!-- 用户与主 Pi 之间：指令 / 回报 -->
@@ -97,17 +97,17 @@
   </g>
   <text x="491" y="244" text-anchor="middle" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="10.5" fill="#006d68">派工</text>
 
-  <!-- 主 Pi → 拟建自动选人 -->
-  <g stroke="#b26a00" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-dasharray="6 4">
-    <line x1="472" y1="488" x2="509" y2="488" marker-end="url(#arrow-ochre)"/>
+  <!-- 主 Pi → 自动选人 -->
+  <g stroke="#006d68" stroke-width="1.6" fill="none" stroke-linecap="round">
+    <line x1="472" y1="488" x2="509" y2="488" marker-end="url(#arrow-teal)"/>
   </g>
-  <text x="491" y="477" text-anchor="middle" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="10.5" fill="#925000">拟建</text>
+  <text x="491" y="477" text-anchor="middle" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="10.5" fill="#006d68">候选</text>
 
   <!-- 派工选择：当前实现 -->
   <g font-family="PingFang SC, Helvetica Neue, Noto Sans CJK SC, sans-serif">
     <rect x="512" y="118" width="410" height="262" rx="12" fill="#f8fbfb" stroke="#ccdbdf" stroke-width="1.2"/>
     <text x="528" y="146" font-size="14" font-weight="700" fill="#163641">派工：选择执行成员</text>
-    <text x="906" y="146" text-anchor="end" font-size="11" fill="#4a626e">当前为手动指定</text>
+    <text x="906" y="146" text-anchor="end" font-size="11" fill="#4a626e">指定续接 · 按候选选人 · 新开</text>
 
     <!-- 复用旧成员 -->
     <rect x="528" y="158" width="183" height="205" rx="10" fill="#f2f9f8" stroke="#006d68" stroke-width="1.5"/>
@@ -115,10 +115,10 @@
     <text x="567" y="186" text-anchor="middle" font-size="10.5" fill="#ffffff">已实现</text>
     <text x="540" y="216" font-size="15" font-weight="700" fill="#163641">复用旧成员</text>
     <text x="540" y="238" font-family="Menlo, monospace" font-size="10.5" fill="#006d68">subagent({resume, task})</text>
-    <text x="540" y="266" font-size="11.5" fill="#163641">手动指定旧任务续接</text>
+    <text x="540" y="266" font-size="11.5" fill="#163641">指定 resume 或由 reuse 选中</text>
     <text x="540" y="288" font-size="11.5" fill="#163641">同角色、同工作目录</text>
-    <text x="540" y="310" font-size="11.5" fill="#163641">需有效检查点与凭据</text>
-    <text x="540" y="332" font-size="11.5" fill="#4a626e">主会话结束即失效</text>
+    <text x="540" y="310" font-size="11.5" fill="#163641">恢复完整对话</text>
+    <text x="540" y="332" font-size="11.5" fill="#4a626e">指定续接失败时不新开</text>
 
     <!-- 新招募成员 -->
     <rect x="723" y="158" width="183" height="205" rx="10" fill="#f2f9f8" stroke="#006d68" stroke-width="1.5"/>
@@ -126,37 +126,30 @@
     <text x="762" y="186" text-anchor="middle" font-size="10.5" fill="#ffffff">已实现</text>
     <text x="735" y="216" font-size="15" font-weight="700" fill="#163641">新招募成员</text>
     <text x="735" y="238" font-family="Menlo, monospace" font-size="10.5" fill="#006d68">subagent({agent, task})</text>
-    <text x="735" y="266" font-size="11.5" fill="#163641">按角色模板新开</text>
+    <text x="735" y="266" font-size="11.5" fill="#163641">reuse:false 或无可用候选</text>
     <text x="735" y="288" font-size="11.5" fill="#163641">独立会话与上下文</text>
-    <text x="735" y="310" font-size="11.5" fill="#163641">可加入临时编队</text>
+    <text x="735" y="310" font-size="11.5" fill="#163641">独立复核须强制新开</text>
     <text x="735" y="332" font-size="11.5" fill="#4a626e">任务结束释放会话</text>
   </g>
 
-  <!-- 拟建：自动选人 -->
+  <!-- 普通 SDK 任务：按候选选人 -->
   <g font-family="PingFang SC, Helvetica Neue, Noto Sans CJK SC, sans-serif">
-    <rect x="512" y="425" width="410" height="180" rx="12" fill="#fdf4e6" stroke="#b26a00" stroke-width="1.6" stroke-dasharray="7 5"/>
-    <text x="528" y="453" font-size="14" font-weight="700" fill="#925000">拟建 · 派工前自动选人</text>
-    <text x="906" y="453" text-anchor="end" font-family="Menlo, monospace" font-size="13" fill="#925000">selectMember()</text>
-
-    <text x="528" y="486" font-size="11.5" font-weight="700" fill="#925000">先筛</text>
-    <rect x="560" y="470" width="62" height="24" rx="12" fill="#ffffff" stroke="#d9b98a" stroke-width="1"/>
-    <text x="591" y="486" text-anchor="middle" font-size="11" fill="#163641">角色匹配</text>
-    <rect x="629" y="470" width="72" height="24" rx="12" fill="#ffffff" stroke="#d9b98a" stroke-width="1"/>
-    <text x="665" y="486" text-anchor="middle" font-size="11" fill="#163641">同项目权限</text>
-    <rect x="708" y="470" width="40" height="24" rx="12" fill="#ffffff" stroke="#d9b98a" stroke-width="1"/>
-    <text x="728" y="486" text-anchor="middle" font-size="11" fill="#163641">空闲</text>
-    <rect x="755" y="470" width="72" height="24" rx="12" fill="#ffffff" stroke="#d9b98a" stroke-width="1"/>
-    <text x="791" y="486" text-anchor="middle" font-size="11" fill="#163641">上下文余量</text>
-
-    <text x="528" y="516" font-size="11.5" fill="#163641">再由 Master 判断任务相关性、查看历史验收质量</text>
-    <text x="528" y="542" font-size="11.5" fill="#163641">有合适者 → 复用旧成员；无合适者 → 新开</text>
-    <text x="528" y="574" font-size="10.5" fill="#7a4a10">已脱水的成员：选中后再复活，不整段搬用历史对话</text>
+    <rect x="512" y="425" width="410" height="180" rx="12" fill="#f2f9f8" stroke="#006d68" stroke-width="1.6"/>
+    <text x="528" y="453" font-size="14" font-weight="700" fill="#006d68">已实现 · SDK 默认选人</text>
+    <text x="906" y="453" text-anchor="end" font-family="Menlo, monospace" font-size="13" fill="#006d68">selectMember()</text>
+    <g font-size="12" fill="#163641">
+      <text x="528" y="481">默认　普通 SDK worker、scout 自动匹配；也可指定候选</text>
+      <text x="528" y="506">例外　独立复核强制新开；编队、讨论不参与默认匹配</text>
+      <text x="528" y="531">排序　按共同文件路径、代码符号匹配；无匹配则新开</text>
+      <text x="528" y="556">显式　reuse:false 强制新开；resume 指定续接</text>
+    </g>
+    <text x="528" y="584" font-size="11.5" fill="#006d68">普通 worker / scout 默认匹配；reuse: false 强制新开</text>
   </g>
 
-  <!-- 拟建自动选人 → 两种方式 -->
-  <g stroke="#b26a00" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-dasharray="6 4">
-    <line x1="619" y1="425" x2="619" y2="366" marker-end="url(#arrow-ochre)"/>
-    <line x1="814" y1="425" x2="814" y2="366" marker-end="url(#arrow-ochre)"/>
+  <!-- 自动选人 → 两种方式 -->
+  <g stroke="#006d68" stroke-width="1.6" fill="none" stroke-linecap="round">
+    <line x1="619" y1="425" x2="619" y2="366" marker-end="url(#arrow-teal)"/>
+    <line x1="814" y1="425" x2="814" y2="366" marker-end="url(#arrow-teal)"/>
   </g>
 
   <!-- 派工选择 → SDK 并发池 -->
@@ -204,7 +197,7 @@
   <!-- 回报 · 回收 · 验收 -->
   <g font-family="PingFang SC, Helvetica Neue, Noto Sans CJK SC, sans-serif">
     <rect x="1256" y="190" width="300" height="370" rx="12" fill="#ffffff" stroke="#006d68" stroke-width="1.5"/>
-    <text x="1274" y="222" font-size="15" font-weight="700" fill="#163641">回报 · 回收 · 验收</text>
+    <text x="1274" y="222" font-size="15" font-weight="700" fill="#163641">回报 · 回收</text>
     <rect x="1474" y="204" width="54" height="20" rx="10" fill="#006d68"/>
     <text x="1501" y="218" text-anchor="middle" font-size="10.5" fill="#ffffff">已实现</text>
 
@@ -215,12 +208,12 @@
 
     <!-- 拟建：验收与长期成员 -->
     <rect x="1270" y="350" width="272" height="190" rx="10" fill="#fdf4e6" stroke="#b26a00" stroke-width="1.4" stroke-dasharray="6 4"/>
-    <text x="1284" y="378" font-size="13" font-weight="700" fill="#925000">拟建 · 验收与长期成员</text>
-    <text x="1284" y="404" font-size="11.5" fill="#163641">验收成果版本并退回 / 归档</text>
-    <text x="1284" y="426" font-size="11.5" fill="#163641">验收评价反馈给成员</text>
-    <text x="1284" y="448" font-size="11.5" fill="#163641">稳定成员编号与个人履历</text>
-    <text x="1284" y="470" font-size="11.5" fill="#163641">经复核的长期记忆</text>
-    <text x="1284" y="498" font-size="10.5" fill="#7a4a10">任务完成后开始计算空闲时间</text>
+    <text x="1284" y="378" font-size="13" font-weight="700" fill="#925000">本轮范围</text>
+    <text x="1284" y="404" font-size="11.5" fill="#163641">普通检查点按需续接</text>
+    <text x="1284" y="426" font-size="11.5" fill="#163641">长期履历不在本轮</text>
+    <text x="1284" y="448" font-size="11.5" fill="#163641">验收评分不在本轮</text>
+    <text x="1284" y="470" font-size="11.5" fill="#163641">联调结果尚待验证</text>
+    <text x="1284" y="498" font-size="10.5" fill="#7a4a10">任务结果须由主 Pi 核查</text>
   </g>
 
   <!-- 回报 → 主 Pi（实线，主动回报与检查点） -->
@@ -231,13 +224,13 @@
   <!-- 拟建：验收评价与履历反馈到下次选人 -->
   <path d="M 1270 450 H 1254 Q 1240 450 1240 464 V 616 Q 1240 630 1226 630 H 964 Q 950 630 950 616 V 524 Q 950 510 936 510 H 922"
         fill="none" stroke="#b26a00" stroke-width="1.6" stroke-dasharray="6 4" stroke-linecap="round" marker-end="url(#arrow-ochre)"/>
-  <text x="1095" y="620" text-anchor="middle" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="11" fill="#925000">拟建：验收评价与履历反馈</text>
+  <text x="1095" y="620" text-anchor="middle" font-family="PingFang SC, Helvetica Neue, sans-serif" font-size="11" fill="#925000">待验证：跨会话检查点恢复</text>
 
   <!-- 成员的生命周期独立于 SDK 会话。 -->
   <g font-family="PingFang SC, Helvetica Neue, Noto Sans CJK SC, sans-serif">
     <rect x="44" y="696" width="1512" height="194" rx="12" fill="#fdf4e6" stroke="#b26a00" stroke-width="1.6" stroke-dasharray="7 5"/>
-    <text x="64" y="725" font-size="16" font-weight="700" fill="#925000">拟建 · 成员上下文的脱水与复活</text>
-    <text x="1536" y="725" text-anchor="end" font-size="13" fill="#925000">计时从最后一项任务完成开始，查看记录不重置计时</text>
+    <text x="64" y="725" font-size="16" font-weight="700" fill="#925000">已实现 · 普通检查点脱水与恢复</text>
+    <text x="1536" y="725" text-anchor="end" font-size="13" fill="#925000">已完成且可复用的检查点：空闲 15 分钟后脱水</text>
 
     <g fill="#ffffff" stroke="#d9b98a">
       <rect x="64" y="742" width="288" height="100" rx="9"/>
@@ -251,14 +244,14 @@
       <path d="M1250 792 H1326"/>
     </g>
     <g fill="#925000" font-size="12" text-anchor="middle">
-      <text x="428" y="781">连续空闲满 20 分钟</text>
+      <text x="428" y="781">连续空闲满 15 分钟</text>
       <text x="905" y="781">再次获派任务</text>
-      <text x="1289" y="781">校验通过</text>
+      <text x="1289" y="781">恢复后派工</text>
     </g>
     <g fill="#163641" font-size="15" font-weight="700">
-      <text x="80" y="770">完成 · 成员空闲</text>
+      <text x="80" y="770">完成 · 检查点空闲</text>
       <text x="520" y="770">脱水 · 保存到 SQLite</text>
-      <text x="990" y="770">复活 · 核对快照</text>
+      <text x="990" y="770">按需恢复</text>
       <text x="1344" y="770">继续执行</text>
     </g>
     <g text-anchor="end" font-family="Menlo, monospace" font-size="13" fill="#925000">
@@ -267,19 +260,19 @@
     </g>
     <g fill="#163641" font-size="13">
       <text x="80" y="798">立即释放 SDK 会话和并发名额</text>
-      <text x="80" y="822">先存交接单；提前获派则取消脱水</text>
-      <text x="520" y="798">成员履历、任务交接单、版本与关键上下文</text>
-      <text x="520" y="822">事务提交成功后，才清除内存副本</text>
-      <text x="990" y="798">核对项目、成员、当前权限和版本</text>
-      <text x="990" y="822">按任务需要和上下文预算恢复</text>
+      <text x="80" y="822">普通检查点保留待续接</text>
+      <text x="520" y="798">普通检查点保存到 SQLite</text>
+      <text x="520" y="822">失败与并发边界待验证</text>
+      <text x="990" y="798">跨会话按需读取检查点</text>
+      <text x="990" y="822">筛选与权限边界待验证</text>
       <text x="1344" y="798">申请名额，新建独立会话</text>
-      <text x="1344" y="822">保留身份，不重放旧操作</text>
+      <text x="1344" y="822">实际效果须联调核对</text>
     </g>
-    <text x="64" y="872" font-size="13" fill="#006d68"><tspan font-weight="700">已实现 · 内部监控 </tspan><tspan font-family="Menlo, monospace">supervise()</tspan>　执行中无进展不算空闲。后台 SDK 连续 5 分钟无进展，立即通知主 Pi；仅在安全且旧会话已退出时，换新会话一次。</text>
+    <text x="64" y="872" font-size="13" fill="#006d68"><tspan font-weight="700">已实现 · 内部监控 </tspan><tspan font-family="Menlo, monospace">supervise()</tspan><tspan font-family="PingFang SC, Helvetica Neue, Noto Sans CJK SC, sans-serif">　后台 SDK 连续 5 分钟无进展时通知主 Pi。侧栏超过 15 分钟无活动标记 Dead；右键 Close Subagents Dead 手动清理，不自动关闭。</tspan></text>
   </g>
 
   <!-- 页脚 -->
   <g font-family="PingFang SC, Helvetica Neue, Noto Sans CJK SC, sans-serif">
-    <text x="44" y="928" font-size="12" fill="#4a626e">核查依据：pi-subagents-lite/src、docs/subagents.typ、docs/goals.typ　·　当前检查点仅在主会话内有效，SQLite 脱水与跨会话复活为目标设计。</text>
+    <text x="44" y="928" font-size="12" fill="#4a626e">核查依据：pi-subagents-lite/src、docs/subagents.typ　·　跨会话恢复已通过池层测试，真实 Pi 重启待端到端验证。</text>
   </g>
 </svg>

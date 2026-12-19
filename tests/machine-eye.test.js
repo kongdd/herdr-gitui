@@ -315,6 +315,24 @@ test('a pinned nested owner renders each SDK task only once', t => {
   assert.deepEqual(ids.sort(), ['sdk-mac/t1-abc123-worker-1', 'sdk-mac/t2-abc123-worker-1']);
 });
 
+test('SDK inactivity marker clears on new progress', t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const child = { ...sdk(1), lastActivity: now - 901_000 };
+  const { publish } = sdkParent(t, 'mac/t1', [child]);
+  const list = new AgentList({}, false);
+  const hint = () => {
+    list.render({ chrome: '#ffffff' }, false);
+    return controls.get('sdk-mac/t1-abc123-worker-1').tooltip;
+  };
+  assert.doesNotMatch(hint(), /Dead Subagent/);
+  now += 901_000;
+  assert.match(hint(), /Dead Subagent/);
+  child.lastActivity = Date.now();
+  publish([child]);
+  assert.doesNotMatch(hint(), /Dead Subagent/);
+});
+
 test('a retained SDK failure does not prevent folding a large batch', t => {
   const memory = new Map();
   t.mock.method(localStorage, 'getItem', key => memory.get(key));

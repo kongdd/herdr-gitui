@@ -26,7 +26,7 @@ globalThis.host = {
     calls.push([cmd, ...args]);
     return { code: 0, stdout: args.includes('status') ? gitStatus : '/repo\n' };
   },
-  run: (...args) => calls.push(args),
+  run: (...args) => calls.push(args), notify: (...args) => calls.push(['notify', ...args]),
 };
 const mocks = {
   herdr: `export const { openOverlay, props, theme, closeOverlay, agents, terminals, terminalRows, panes, run, appHome,
@@ -55,6 +55,7 @@ globalThis.element = () => new Proxy({}, {
     return value => {
       if (key === 'id' && value.startsWith('tab-slot-')) tabSlots.push(target);
       if (key === 'id' && /^(root-|t[12]:|details-|refresh-changes|stage-all|unstage-all|commit|staged-)/.test(value)) controls.set(value, target);
+      if (key === 'child') (target.childNodes ??= []).push(value);
       target[key] = value;
       return el;
     };
@@ -351,13 +352,26 @@ test('Pane copies the clicked remote address and keeps split and close actions',
 
 function menu(address) {
   openAddressMenu(address);
-  assert.equal(popup.height, 103);
+  assert.equal(popup.height, 165);
   const rows = new GitUI().render().row.children;
-  assert.equal(rows[1].row.child, 'Close Subagents');
-  assert.equal(rows[1].row.on_click, undefined);
-  assert.equal(rows[2].row.child, 'Close');
+  assert.equal(rows[2].row.child, 'Close Agent');
+  assert.equal(rows[3].row.child, 'Close Subagents');
+  assert.equal(rows[3].row.on_click, undefined);
   return rows[2].row.on_click;
 }
+
+test('Local agents show only Copy Address Local', () => {
+  terminals = [{ address: 't1', state: 'live' }];
+  panes = [{ terminal: 't1', tab: 'main' }];
+  openAddressMenu('t1');
+  assert.equal(popup.height, 134);
+  const rows = new GitUI().render().row.children;
+  assert.deepEqual(rows.map(row => row.row.childNodes[0]), ['Copy Address Local', 'Close Agent', 'Close Subagents', 'Close Subagents Dead']);
+  assert.equal(rows[0].row.childNodes[1].row.child, 't1');
+  const copied = [];
+  rows[0].row.on_click({}, { write_to_clipboard: value => copied.push(value) });
+  assert.deepEqual(copied, ['t1']);
+});
 
 test('Pi helpers open one detachable client in their own space, then select or reopen it', () => {
   calls.length = 0;
@@ -393,7 +407,7 @@ test('Pi helpers open one detachable client in their own space, then select or r
   assert.deepEqual(calls.pop(), ['terminal.peek', { terminal: 't3' }]);
 });
 
-test('Close targets the live subagent, never its parent or a shared tab', () => {
+test('Close Agent targets the live subagent, never its parent or a shared tab', () => {
   calls.length = 0;
   terminals = [{ address: 'mac/t2', parent: 'mac/t1', state: 'live' }];
   panes = [{ terminal: 'mac/t1', tab: 'tab1' }];
@@ -409,6 +423,73 @@ test('Close targets the live subagent, never its parent or a shared tab', () => 
     ['terminal.kill', { terminal: 'mac/t2' }],
     ['tab.close', { id: 'tab1' }],
   ]);
+});
+
+test('Close Subagents Dead rechecks activity and protects active reports', async t => {
+  const { isDead } = await import('../mods/gitui/agents/pi-children.js');
+  const now = Date.now(), old = now - 901_000;
+  assert.equal(isDead({ lastActivity: now - 900_000 }, now), false);
+  assert.equal(isDead({ lastActivity: old }, now), true);
+  const owner = { address: 't1', state: 'live', labels: {} };
+  terminals = [owner, { address: 't2', parent: 't1', state: 'live' }];
+  panes = [];
+  const children = Array.from({ length: 7 }, (_, i) => ({
+    n: i + 1, id: 'id' + i, status: 'running', task: 'work', agent: 'worker', backend: 'sdk', lastActivity: old,
+  }));
+  Object.assign(children[2], { parentId: 'id1', lastActivity: now });
+  children[3].status = 'pending';
+  children[4].status = 'completed';
+  delete children[5].lastActivity;
+  children.push({ n: 8, agent: 'worker', terminal: 't2', task: 'old', status: 'running', lastActivity: old });
+  const publish = () => { owner.labels['gitui.children'] = JSON.stringify({ session: 'session1', children }); };
+  publish();
+  openAddressMenu('t1');
+  assert.deepEqual(popup.props.dead, ['t1/session1/id0', 't1/session1/id4', 't1/session1/id6']);
+  const row = new GitUI().render().row.children[2].row;
+  assert.equal(row.child, 'Close Subagents Dead');
+  children[6].lastActivity = now;
+  children[7].n++;
+  publish();
+  calls.length = 0;
+  t.after(() => { gitExec = undefined; settings.clear(); });
+  gitExec = (_, args) => {
+    calls.push(args[5]);
+    return { code: 0, stdout: JSON.stringify({ id: args[5], status: 'canceling' }) };
+  };
+  const pending = [];
+  row.on_click({}, { spawn(fn) { pending.push(fn()); } });
+  await Promise.all(pending);
+  assert.deepEqual(calls, ['id0']);
+  openAddressMenu('t1');
+  assert.ok(!popup.props.sdk.includes('t1/session1/id4'));
+});
+
+test('Dead cleanup uses guarded cancellation and keeps refused tasks visible', async t => {
+  const owner = { address: 't1', state: 'live', labels: {} };
+  const children = [
+    { n: 1, id: 'dead', agent: 'worker', task: 'work', status: 'running', backend: 'sdk', lastActivity: Date.now() - 901_000 },
+    { n: 2, id: 'paused', agent: 'worker', task: 'work', status: 'running', backend: 'sdk', lastActivity: Date.now() - 901_000, protectedFromCleanup: true },
+    { n: 3, agent: 'native', task: 'work', status: 'running', terminal: 't2', lastActivity: Date.now() - 901_000 },
+  ];
+  const publish = () => { owner.labels['gitui.children'] = JSON.stringify({ session: 'session', children }); };
+  terminals = [owner, { address: 't2', parent: 't1', state: 'live' }];
+  panes = [];
+  calls.length = 0;
+  t.after(() => { gitExec = undefined; settings.clear(); });
+  gitExec = (_, args) => { calls.push(args[3]); return { code: 1, stderr: 'not dead' }; };
+  publish();
+  openAddressMenu('t1');
+  assert.deepEqual(popup.props.dead, ['t1/session/dead']);
+  const row = new GitUI().render().row.children[2].row;
+  const pending = [];
+  row.on_click({}, { spawn(fn) { pending.push(fn()); } });
+  await Promise.all(pending);
+  assert.equal(calls[0], 'cancel-dead');
+  assert.equal(calls[1][0], 'notify');
+  children[0].status = 'aborted';
+  publish();
+  openAddressMenu('t1');
+  assert.ok(popup.props.sdk.includes('t1/session/dead'));
 });
 
 test('Close Subagents targets the original remote SDK snapshot, leaving its owner and new work alone', async t => {
@@ -432,11 +513,15 @@ test('Close Subagents targets the original remote SDK snapshot, leaving its owne
   };
   publish('session1');
   const rows = menuRows();
-  assert.deepEqual(rows.map(row => row.child), ['Copy Address', 'Close Subagents', 'Close']);
-  assert.equal(popup.height, 103);
+  assert.deepEqual(rows.map(row => row.childNodes[0]), ['Copy Address', 'Copy Address Local', 'Close Agent', 'Close Subagents', 'Close Subagents Dead']);
+  const hint = rows[0].childNodes[1].row;
+  assert.equal(hint.child, owner.address);
+  assert.equal(hint.text_color, '#888888');
+  assert.equal(rows[1].childNodes[1].row.child, 't1');
+  assert.equal(popup.height, 165);
   children.push(sdk(5, 'running'));
   publish('session1');
-  rows[1].on_click({}, cx);
+  rows[3].on_click({}, cx);
   await Promise.all(pending);
   assert.deepEqual(calls.splice(0), [
     ['mac', 'cancel', 'session1', 'id1', 't1'],
@@ -447,14 +532,14 @@ test('Close Subagents targets the original remote SDK snapshot, leaving its owne
   const stale = menuRows();
   assert.deepEqual(popup.props.sdk, ['mac/t1/session1/id5']);
   publish('session2');
-  stale[1].on_click({}, cx);
+  stale[3].on_click({}, cx);
   assert.deepEqual(calls, []);
   children[4].status = 'completed';
   publish('session2');
-  menuRows()[1].on_click({}, cx);
+  menuRows()[3].on_click({}, cx);
   const empty = menuRows();
-  assert.deepEqual(empty.map(row => row.child), ['Copy Address', 'Close Subagents', 'Close']);
-  assert.equal(empty[1].on_click, undefined);
+  assert.deepEqual(empty.map(row => row.childNodes[0]), ['Copy Address', 'Copy Address Local', 'Close Agent', 'Close Subagents', 'Close Subagents Dead']);
+  assert.equal(empty[3].on_click, undefined);
   assert.equal(JSON.parse(owner.labels['gitui.children']).children.length, 5);
   assert.deepEqual(calls, []);
 });
@@ -471,15 +556,15 @@ test('Close Subagents closes only live descendants of the selected row, deepest 
   ];
   panes = [{ terminal: 'mac/t1', tab: 'a' }, { terminal: 'mac/t5', tab: 'b' }];
   openAddressMenu('mac/t1');
-  assert.equal(popup.height, 103);
+  assert.equal(popup.height, 165);
   openAddressMenu('mac/t2');
   const rows = new GitUI().render().row.children;
-  assert.equal(popup.height, 103);
-  assert.equal(rows[1].row.child, 'Close Subagents');
-  assert.equal(rows[2].row.child, 'Close');
+  assert.equal(popup.height, 165);
+  assert.equal(rows[2].row.child, 'Close Agent');
+  assert.equal(rows[3].row.child, 'Close Subagents');
   terminals[3].parent = 'mac/t1';
   terminals[5].state = 'exited';
-  rows[1].row.on_click();
+  rows[3].row.on_click();
   assert.deepEqual(calls, [
     ['terminal.kill', { terminal: 'mac/t5' }],
     ['terminal.kill', { terminal: 'mac/t3' }],

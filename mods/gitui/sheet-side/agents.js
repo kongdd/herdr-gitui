@@ -1,5 +1,5 @@
 import { hiddenMachines, hiddenSpaces, machineOf } from "./machines.js";
-import { piChildren, currentChild, sdkState } from "../agents/pi-children.js";
+import { piChildren, currentChild, sdkState, isDead } from "../agents/pi-children.js";
 import { addressMenu, openHelper, sidebarTasks, syncHelperViews } from "../agents/address.js";
 import { showSdkTask } from "../tasks/task-ui.js";
 import { sidebarRow } from "../shared/colors.js";
@@ -79,6 +79,11 @@ const letterColors = { ansi6: "#1b8a7e", ansi3: "#c8653a", ansi4: "#3f74d9", ans
 function agentTheme(t, token, letters) {
   const color = (letters && letterColors[token]) || t[token] || token;
   return /^#[0-9a-f]{6}$/i.test(color) ? { ...t, spaceColor: color } : t;
+}
+
+function deadMark(t) {
+  return div().flex_none().text_color(t.blocked).text_size(12).child("☠ Dead")
+    .tooltip("Dead Subagent · 超过 15 分钟无活动");
 }
 
 function mark(t, status, compact = false) {
@@ -289,7 +294,8 @@ export class AgentList {
       ? showSdkTask(progress)
       : openHelper(k, parent.space);
     const queued = sdk && progress.status === "pending";
-    const hint = [heading, message, sdk && progress.status, sdk && progress.action]
+    const dead = sdk && isDead(progress);
+    const hint = [heading, message, dead && "Dead Subagent", sdk && progress.status, sdk && progress.action]
       .filter(value => typeof value === "string" && value).join(" · ");
     return h_flex().mt(3).pl(18).flex_none().items_center().cursor_pointer()
       .on_mouse_down("right", sdk ? addressMenu(progress.owner, progress) : addressMenu(k.address))
@@ -303,8 +309,8 @@ export class AgentList {
         .when(Number.isFinite(percent), el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${percent}%`)))
         .when(showApp(app, title), el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(app)))
         .when(queued, el => el.child(div().text_size(10.5).text_color(t.dim).child("Queued")))
-        .when(status !== "idle" && !queued,
-          el => el.child(div().flex_1()).child(mark(t, status, byPriority))));
+        .when(dead || (status !== "idle" && !queued),
+          el => el.child(div().flex_1()).child(dead ? deadMark(t) : mark(t, status, byPriority))));
   }
 
   piRow(t, parent, child, shown, width, depth, space) {
@@ -352,7 +358,7 @@ export class AgentList {
           .child(div().min_w(0).max_w(64).truncate().text_size(12).text_color(t.foreground).child(terminal ? `#${child.n} ${role}` : role))
           .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(label))
           .when(percent, el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(percent)))
-          .child(compact ? div().size(6).flex_none().rounded_full().bg(status === "running" ? t.working : t.dim).tooltip(status)
+          .child(isDead(child) ? deadMark(t) : compact ? div().size(6).flex_none().rounded_full().bg(status === "running" ? t.working : t.dim).tooltip(status)
             : div().flex_none().text_right().text_size(10.5).text_color(t.muted).child(status))))
       .when(terminal && task && !compact && !open, el => el.child(div().pl(19).pb(4).truncate()
         .text_size(11.5).text_color(t.muted).child(task)))

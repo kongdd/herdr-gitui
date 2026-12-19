@@ -120,8 +120,8 @@ export function createControlClient({ exec, terminals, machineOf, children = piC
       if (reply.ok !== true) throw new Error("Pi 未确认操作，请刷新任务状态。");
       return reply;
     }
-    if (verb !== "status" && verb !== "cancel") throw new Error("Unknown SDK action.");
-    if (verb === "cancel" && !active(current.status)) throw new Error("Task has already ended.");
+    if (verb !== "status" && verb !== "cancel" && verb !== "cancel-dead") throw new Error("Unknown SDK action.");
+    if ((verb === "cancel" || verb === "cancel-dead") && !active(current.status)) throw new Error("Task has already ended.");
     return send(current, verb);
   }
 
