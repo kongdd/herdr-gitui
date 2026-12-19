@@ -315,22 +315,51 @@ test('a pinned nested owner renders each SDK task only once', t => {
   assert.deepEqual(ids.sort(), ['sdk-mac/t1-abc123-worker-1', 'sdk-mac/t2-abc123-worker-1']);
 });
 
-test('SDK inactivity marker clears on new progress', t => {
-  let now = Date.now();
-  t.mock.method(Date, 'now', () => now);
-  const child = { ...sdk(1), lastActivity: now - 901_000 };
-  const { publish } = sdkParent(t, 'mac/t1', [child]);
+test('sidebar expands completed members without changing their labels', t => {
+  t.after(() => settings.clear());
+  const children = Array.from({ length: 8 }, (_, i) => sdk(i + 1, 'completed'));
+  const { parent } = sdkParent(t, 'mac/t1', children);
+  const label = parent.labels['gitui.children'];
   const list = new AgentList({}, false);
-  const hint = () => {
+  const draw = () => { controls.clear(); list.render({ chrome: '#ffffff' }, false); };
+  const key = `completed-${JSON.stringify(['mac/t1', 'abc123'])}`;
+  draw();
+  assert.equal(controls.has('sdk-mac/t1-abc123-worker-1'), false);
+  assert.equal(controls.has('sdk-mac/t1-abc123-worker-8'), true);
+  assert.equal(controls.get(key).child, '已完成 5 · 展开');
+  controls.get(key).on_click({}, { notify() {} });
+  draw();
+  assert.equal(controls.has('sdk-mac/t1-abc123-worker-1'), true);
+  assert.equal(controls.get(key).child, '已完成 5 · 收起');
+  controls.get(key).on_click({}, { notify() {} });
+  draw();
+  assert.equal(controls.has('sdk-mac/t1-abc123-worker-1'), false);
+  assert.equal(parent.labels['gitui.children'], label);
+});
+
+test('SDK inactivity marker clears on progress and never replaces a completed result', t => {
+  let now = 2_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const child = { ...sdk(1), lastActivity: now - 900_001 };
+  const result = { ...sdk(53, 'completed'), action: 'Idle', lastActivity: child.lastActivity };
+  const { publish } = sdkParent(t, 'mac/t1', [child, result]);
+  const list = new AgentList({}, false);
+  const draw = () => {
+    controls.clear();
     list.render({ chrome: '#ffffff' }, false);
-    return controls.get('sdk-mac/t1-abc123-worker-1').tooltip;
   };
-  assert.doesNotMatch(hint(), /Dead Subagent/);
-  now += 901_000;
-  assert.match(hint(), /Dead Subagent/);
-  child.lastActivity = Date.now();
-  publish([child]);
-  assert.doesNotMatch(hint(), /Dead Subagent/);
+  const row = n => controls.get(`sdk-mac/t1-abc123-worker-${n}`);
+  draw();
+  assert.equal(row(1).child.row.tooltip, '执行中');
+  now += 900_001;
+  draw();
+  assert.equal(row(1).child.row.tooltip, '长时间无活动');
+  assert.doesNotMatch(row(53).tooltip, /Dead Subagent/);
+  assert.equal(row(53).child.row.tooltip, '已完成');
+  child.lastActivity = now;
+  publish([child, result]);
+  draw();
+  assert.equal(row(1).child.row.tooltip, '执行中');
 });
 
 test('a retained SDK failure does not prevent folding a large batch', t => {

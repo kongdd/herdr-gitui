@@ -3,6 +3,7 @@ import { h_flex } from "gpui-base";
 import { openOverlay } from "herdr";
 
 export const roles = new Map([
+  ["leader", ["组长", "branch", "#B56130"]],
   ["scout", ["侦察", "search", "#008979"]],
   ["worker", ["执行", "terminal", "#3263ED"]],
   ["reviewer", ["复核", "circle-check", "#8C47D9"]],

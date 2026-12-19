@@ -29,17 +29,27 @@ test('resolve a bare child ID only on its parent machine and only with an exact 
   assert.deepEqual(piChildren(remote, all), []);
 });
 
-test('SDK reports must belong to an earlier task in the same terminal and session', () => {
+test('SDK reports belong to the same terminal and session, independent of task number', () => {
   const manager = { id: 'a', owner: 'mac/t1', session: 'first', n: 2 };
   const child = { ...manager, id: 'b', parentId: 'a', n: 3 };
   const tasks = [child, manager];
   assert.deepEqual(taskTree(tasks), [{ ...manager, reports: [child] }]);
   assert.equal(manager.reports, undefined);
   assert.deepEqual(taskTree([child]), [child]); // A capped label may omit an ancestor.
-  for (const changed of [{ owner: 't1' }, { session: 'second' }, { n: 1 }, { parentId: 'b' }]) {
+  const transferred = { ...child, n: 1, transferred: true };
+  const other = { ...manager, session: 'second' };
+  assert.deepEqual(taskTree([transferred, manager, other]), [{ ...manager, reports: [transferred] }, other]);
+  for (const changed of [{ owner: 't1' }, { session: 'second' }, { parentId: 'b' }]) {
     const rows = [manager, { ...child, ...changed }];
     assert.deepEqual(taskTree(rows), rows);
   }
+});
+
+test('malformed management cycles leave their members accessible', () => {
+  const a = { id: 'a', owner: 't1', session: 'first', n: 3, parentId: 'b' };
+  const b = { ...a, id: 'b', n: 2, parentId: 'a' };
+  const report = { ...a, id: 'c', n: 1, parentId: 'a' };
+  assert.deepEqual(taskTree([a, b, report]), [{ ...a, reports: [report] }, b]);
 });
 
 test('skip stale and malformed records; only legacy entries can lack a real address', () => {

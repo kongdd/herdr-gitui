@@ -93,13 +93,14 @@ const toolStates = new Map([["done", "成功"], ["failed", "失败"], ["running"
 
 function toolRow(t, call) {
   const { number } = call;
+  const detail = call.command || call.args;
   const color = call.status === "failed" ? t.blocked : call.status === "running" ? t.accent : t.muted;
   return h_flex().flex_none().h(30).gap(10).items_center().text_size(12)
     .child(div().w(34).text_color(t.dim).child(`#${number}`))
     .child(div().font_medium().child(label(call.name)))
     .child(div().flex_1().min_w(0).truncate().text_color(t.muted)
-      .when(call.command, el => el.id(`sdk-command-${number}`).tooltip(call.command)
-        .child(call.command.replace(/\s+/g, " "))))
+      .when(detail, el => el.id(`sdk-command-${number}`).tooltip(detail)
+        .child(detail.replace(/\s+/g, " "))))
     .child(div().w(84).text_color(t.muted).child(`第 ${call.turn} 轮`))
     .child(div().w(60).text_color(color).child(toolStates.get(call.status) ?? "未确认"));
 }

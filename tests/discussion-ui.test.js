@@ -12,6 +12,11 @@ let hostTerminals = [];
 let hostAgents = [];
 let hostSpaces = [{ id: "s", active: true }];
 let popup = { props: {} };
+const hostCalls = [], sharedValues = new Map(), storage = new Map();
+globalThis.localStorage = {
+  getItem: key => storage.get(key) ?? null,
+  setItem: (key, value) => storage.set(key, value),
+};
 
 // Record every chained GPUI builder call, including event handlers, without a window.
 globalThis.element = (initial = {}) => {
@@ -103,14 +108,14 @@ globalThis.host = {
   focused: () => null,
   nextCommand: () => new Promise(() => {}),
   exec: async () => ({ code: 0, stdout: "", stderr: "" }),
-  run: () => {},
+  run: (...args) => hostCalls.push(args),
   hc: async () => ({ code: 0, stdout: "", stderr: "" }),
   notify: () => {},
   appHome: () => "/tmp",
   terminalRows: () => null,
   layout: () => ({ hidden: false, children: [] }),
-  setShared: () => {},
-  shared: () => undefined,
+  setShared: (key, value) => sharedValues.set(key, value),
+  shared: key => sharedValues.get(key),
   keys: () => [],
   window: () => globalThis.window,
   layoutOptions: () => ({}),
@@ -147,15 +152,19 @@ const mocks = {
     export const TextView = { markdown: () => globalThis.element() };
     export const Scrollbar = { vertical: () => globalThis.element() };
     export const v_virtual_list = () => globalThis.element();`,
-  "./discussion-client.js": `export const controlRoom = (...args) => globalThis.roomControl(...args);
+  "./discussion-client.js": `export const draftSwarm = (...args) => globalThis.draftControl(...args);
+    export const controlRoom = (...args) => globalThis.roomControl(...args);
     export const controlTask = async () => { throw new Error("unused"); };
+    export const transferTask = controlTask;
     export const configureControlClient = () => ({ controlRoom: (...args) => globalThis.roomControl(...args), controlTask: async () => { throw new Error("unused"); } });`,
   "./sheet-side/main.js": `export default class { render() { return "side"; } }
     export const formatShortcut = () => "";`,
   "../sheet-side/main.js": `export default class { render() { return "side"; } }
     export const formatShortcut = () => "";`,
-  "../discussion/discussion-client.js": `export const controlRoom = (...args) => globalThis.roomControl(...args);
+  "../discussion/discussion-client.js": `export const draftSwarm = (...args) => globalThis.draftControl(...args);
+    export const controlRoom = (...args) => globalThis.roomControl(...args);
     export const controlTask = async () => { throw new Error("unused"); };
+    export const transferTask = controlTask;
     export const configureControlClient = () => ({ controlRoom: (...args) => globalThis.roomControl(...args), controlTask: async () => { throw new Error("unused"); } });`,
 };
 registerHooks({
@@ -168,6 +177,8 @@ registerHooks({
 const model = await import("../mods/gitui/discussion/discussion-model.js");
 const { default: Discussion } = await import("../mods/gitui/discussion/discussion.js");
 const { default: GitUI } = await import("../mods/gitui/main.js");
+const { closeSubagents, sidebarTasks } = await import("../mods/gitui/agents/address.js");
+const { piChildren } = await import("../mods/gitui/agents/pi-children.js");
 
 function makeCx() {
   const tasks = [], intervals = [];
@@ -415,6 +426,234 @@ test("host controls expose only valid commands and finished rooms stay read-only
   assert.ok(controls.has("role-close"));
 });
 
+test("another Legion view receives the same team tree and actions without initializing the command chart", async () => {
+  sharedValues.clear();
+  hostSpaces = [{ id: "s", active: true }];
+  hostAgents = [{ address: "t1", app: "pi", space: "s", focused: true }];
+  const children = [1, 2].map(n => ({ n, id: `id${n}`, backend: "sdk", parentId: n === 2 ? "id1" : undefined,
+    agent: "worker", task: "work", status: "running" }));
+  hostTerminals = [{ address: "t1", state: "live", labels: {
+    "gitui.children": JSON.stringify({ session: "sess", children }),
+  } }];
+  const { default: Legion } = await import("../mods/gitui/legion/index.js");
+  const view = new Legion({
+    render(_t, _cx, { teams, actions }) {
+      const [member] = teams[0].children;
+      assert.equal(member.task.n, 2);
+      return [globalThis.element().id("alternative").child(actions.status(member.task).label)];
+    },
+  });
+  const { cx } = makeCx();
+  controls.clear();
+  view.render(theme, cx);
+  assert.deepEqual(controls.get("alternative").row.children, ["执行中"]);
+  assert.ok(controls.has("swarm-archive") && !controls.has("swarm-graph"));
+  controls.get("swarm-new").on_click({}, cx);
+  controls.clear();
+  view.render(theme, cx);
+  assert.ok(controls.has("swarm-plan") && !controls.has("alternative"));
+});
+
+test("command post shows real reporting lines and folds teams without hiding direct workers", () => {
+  sharedValues.clear();
+  hostSpaces = [{ id: "s", active: true }];
+  hostAgents = [{ address: "t1", app: "pi", space: "s", focused: true }];
+  const children = [null, null, "id1", "id2", "id1", null].map((parentId, i) => ({
+    n: i + 1, id: `id${i + 1}`, backend: "sdk", agent: "worker", parentId,
+    member: ["降水", "径流", "甲", "甲", "乙", "校核"][i], status: i === 2 ? "completed" : "running", task: "work",
+  }));
+  const labels = {};
+  const signal = (seq, from, to) => {
+    labels["gitui.children"] = JSON.stringify({ session: "sess", children, signals: [[seq, from, to]] });
+  };
+  hostTerminals = [{ address: "t1", state: "live", labels }];
+  popup = { props: { part: "legion" } };
+  const view = new GitUI();
+  const { cx } = makeCx();
+  view.init({}, cx);
+  const text = node => typeof node === "string" ? [node] : (node?.row?.children ?? []).flatMap(text);
+  const root = () => text(controls.get("root-t1"));
+  signal(1, 1, 3);
+  draw(view, cx);
+  assert.ok(root().includes("指挥所") && root().includes("2 组") && root().includes("6"));
+  assert.ok(root().includes("最近下达  #1 → #3"));
+  assert.ok(text(controls.get("seat-t1:sess:1")).includes("LEADER"));
+  assert.ok(text(controls.get("fold-t1:sess:1")).includes("✓ 1/2"));
+  assert.match(controls.get("seat-t1:sess:4").tooltip, /组长 #2 径流 → 甲/);
+  controls.get("swarm-groups").on_click({}, cx);
+  signal(2, 3, 1);
+  draw(view, cx);
+  assert.ok(root().includes("最近汇报  #3 → #1") && root().includes("6"));
+  for (const n of [1, 2, 6]) assert.ok(controls.has(`seat-t1:sess:${n}`));
+  for (const n of [3, 4, 5]) assert.ok(!controls.has(`seat-t1:sess:${n}`));
+  controls.get("swarm-groups").on_click({}, cx);
+  signal(3, 0, 2);
+  draw(view, cx);
+  assert.ok(root().includes("最近下达  司令 → #2"));
+  controls.get("fold-t1:sess:1").on_click({}, cx);
+  draw(view, cx);
+  assert.ok(!controls.has("seat-t1:sess:3") && controls.has("seat-t1:sess:4"));
+});
+
+test("Legion switches layouts without changing SDK identities or reporting lines", t => {
+  const key = "gitui.legion.layout";
+  const layouts = { command: "swarm-graph", matrix: "swarm-matrix", tree: "swarm-tree" };
+  const previous = [hostSpaces, hostAgents, hostTerminals, popup, overlaySpec];
+  const calls = hostCalls.length;
+  storage.delete(key);
+  sharedValues.clear();
+  t.after(() => {
+    storage.delete(key);
+    sharedValues.clear();
+    hostCalls.length = calls;
+    [hostSpaces, hostAgents, hostTerminals, popup, overlaySpec] = previous;
+  });
+  hostSpaces = [{ id: "s", active: true }];
+  hostAgents = [{ address: "t1", app: "pi", space: "s", focused: true }];
+  const children = [null, "job-1", "job-2", "job-1", null].map((parentId, i) => ({
+    n: i + 1, id: `job-${i + 1}`, parentId, backend: "sdk", agent: "worker", status: "running", task: "work",
+  }));
+  hostTerminals = [{ address: "t1", state: "live", labels: {
+    "gitui.children": JSON.stringify({ session: "sess", children }),
+  } }];
+  popup = { props: { part: "legion" } };
+  const { cx } = makeCx();
+  const mount = () => { const view = new GitUI(); view.init({}, cx); return view; };
+  let view = mount();
+  const redraw = () => draw(view, cx);
+  const click = id => controls.get(id).on_click({}, cx);
+  const shown = layout => assert.deepEqual(Object.values(layouts).filter(id => controls.has(id)), [layouts[layout]]);
+  const select = layout => {
+    click("swarm-layout"); redraw(); click(`layout-${layout}`); redraw();
+    assert.equal(storage.get(key), layout);
+  };
+  const seat = n => `seat-t1:sess:${n}`;
+  const visible = (...ns) => assert.deepEqual(children.map(c => c.n).filter(n => controls.has(seat(n))), ns);
+  redraw();
+  for (const layout of Object.keys(layouts)) {
+    if (layout !== "command") select(layout);
+    shown(layout);
+    visible(1, 2, 3, 4, 5);
+    if (layout === "matrix") {
+      // Two leaders, two team members, plus the direct-report rail and seat.
+      assert.equal(painted.filter(p => p.path.width === 1.5).length, 6);
+      const signals = [[1, 0, 1], [2, 2, 3], [3, 3, 2]];
+      hostTerminals[0].labels["gitui.children"] = JSON.stringify({ session: "sess", children, signals });
+      redraw();
+      const pulses = painted.filter(p => p.path.width === 2);
+      assert.deepEqual(pulses.map(p => p.color), ["#7056FF", "#7056FF", "#08B799"]);
+      const points = p => p.path.segments.map(([, x, y]) => [x, y]);
+      assert.deepEqual(points(pulses[1]), points(pulses[2]).reverse());
+    }
+    const before = hostCalls.length;
+    click("root-t1");
+    assert.deepEqual(hostCalls.slice(before), [["agent.focus", { terminal: "t1" }]]);
+    overlaySpec = null;
+    click(seat(3));
+    const { owner, session, id, parentId } = overlaySpec.props.sdkTask;
+    assert.deepEqual([owner, session, id, parentId], ["t1", "sess", "job-3", "job-2"]);
+    controls.get(seat(2)).mouse.right({}, cx);
+    assert.deepEqual(overlaySpec.props.sdk, ["t1/sess/job-3"]);
+  }
+  click("fold-t1:sess:2"); redraw(); visible(1, 2, 4, 5);
+  click("fold-t1:sess:2"); redraw(); visible(1, 2, 3, 4, 5);
+  click("fold-t1:sess:1"); redraw(); visible(1, 5);
+  click("fold-t1:sess:1"); redraw(); visible(1, 2, 3, 4, 5);
+  select("command"); shown("command");
+  select("tree");
+  view = mount(); redraw(); shown("tree");
+  storage.set(key, "invalid-layout");
+  view = mount(); redraw(); shown("command");
+});
+
+test("explicit cleanup hides old completed results from the organization view without canceling them", t => {
+  sharedValues.clear();
+  t.mock.method(Date, "now", () => 2_000_000);
+  hostSpaces = [{ id: "s", active: true }];
+  hostAgents = [{ address: "t1", app: "pi", space: "s", focused: true }];
+  const children = [1, 2].map(n => ({ n, id: `id${n}`, backend: "sdk", agent: "worker",
+    status: "completed", task: "work", action: "Idle", lastActivity: Date.now() - 900_001 }));
+  hostTerminals = [{ address: "t1", state: "live", labels: {
+    "gitui.children": JSON.stringify({ session: "sess", children }),
+  } }];
+  popup = { props: { part: "legion" } };
+  const view = new GitUI();
+  view.init({}, makeCx().cx);
+  const text = node => typeof node === "string" ? [node] : (node?.row?.children ?? []).flatMap(text);
+  draw(view);
+  const member = controls.get("seat-t1:sess:1");
+  assert.match(member.tooltip, /已完成/);
+  assert.equal(member.row.children[0].row.children[0].path, "mods/workspace-chrome/check.svg");
+  assert.ok(text(controls.get("root-t1")).includes("2"));
+  sharedValues.set("gitui.agents.closedSdk", ["t1/sess/id2"]);
+  const all = new Map(hostTerminals.map(t => [t.address, t]));
+  const tasks = piChildren(hostTerminals[0], all);
+  closeSubagents({ hcAddress: "t1", children: [], sdk: ["t1/sess/id1"], dead: ["t1/sess/id1"] },
+    { spawn() { throw new Error("unexpected cancellation"); } }, true);
+  assert.deepEqual(sidebarTasks(tasks), []);
+  draw(view);
+  assert.ok(!controls.has("seat-t1:sess:1"));
+  assert.ok(!controls.has("seat-t1:sess:2"));
+  assert.ok(text(controls.get("root-t1")).includes("0"));
+  assert.equal(piChildren(hostTerminals[0], all).length, 2);
+  sharedValues.clear();
+});
+
+test("archive suggestions include folded history, never another master, and can be undone", () => {
+  sharedValues.clear();
+  hostSpaces = [{ id: "s", active: true }];
+  hostAgents = [{ address: "t1", app: "pi", space: "s", focused: true }];
+  const children = Array.from({ length: 6 }, (_, i) => ({ n: i + 1, id: `id${i + 1}`,
+    backend: "sdk", agent: "worker", status: "completed", task: "work" }));
+  children[5].reusedFrom = 5;
+  hostTerminals = ["t1", "t2"].map(address => ({ address, state: "live", labels: {
+    "gitui.children": JSON.stringify({ session: "sess", children }),
+  } }));
+  const cx = makeCx().cx;
+  popup = { props: { part: "legion" } };
+  const view = new GitUI();
+  view.init({}, cx);
+  draw(view);
+  assert.ok(!controls.has("seat-t1:sess:1"));
+  controls.get("swarm-archive").on_click({}, cx);
+  draw(view);
+  assert.ok(controls.has("archive-t1-sess-id1"));
+  assert.ok(!controls.has("archive-t2-sess-id1"));
+  assert.ok(!controls.has("archive-t1-sess-id6"));
+  controls.get("archive-suggested").on_click({}, cx);
+  draw(view);
+  assert.equal(sharedValues.get("gitui.agents.archivedSdk").length, 4);
+  assert.ok(!controls.has("archive-suggested"));
+  controls.get("restore-t1-sess-id1").on_click({}, cx);
+  draw(view);
+  assert.ok(controls.has("seat-t1:sess:1"));
+  sharedValues.clear();
+});
+
+test("completed toggle expands and collapses the chart in the same session", () => {
+  sharedValues.clear();
+  hostSpaces = [{ id: "s", active: true }];
+  hostAgents = [{ address: "t1", app: "pi", space: "s", focused: true }];
+  const children = Array.from({ length: 8 }, (_, i) => ({ n: i + 1, id: `id${i + 1}`,
+    backend: "sdk", agent: "worker", status: "completed", task: "work" }));
+  hostTerminals = [{ address: "t1", state: "live", labels: {
+    "gitui.children": JSON.stringify({ session: "sess", children }),
+  } }];
+  popup = { props: { part: "legion" } };
+  const view = new GitUI();
+  view.init({}, makeCx().cx);
+  draw(view);
+  assert.ok(!controls.has("seat-t1:sess:1"));
+  assert.ok(controls.has("seat-t1:sess:8"));
+  controls.get("swarm-completed").on_click({}, { notify() {} });
+  draw(view);
+  assert.ok(controls.has("seat-t1:sess:1"));
+  controls.get("swarm-completed").on_click({}, { notify() {} });
+  draw(view);
+  assert.ok(!controls.has("seat-t1:sess:1"));
+  sharedValues.clear();
+});
+
 test("organization chart opens the discussion room and main routes the overlay view", async () => {
   overlaySpec = null;
   hostSpaces = [{ id: "s", active: true }];
@@ -435,19 +674,12 @@ test("organization chart opens the discussion room and main routes the overlay v
   const view = new GitUI();
   view.init({}, makeCx().cx);
   draw(view);
-  controls.get("root-t1").on_click({}, { notify() {}, stop_propagation() {} });
-  draw(view);
-  controls.get("root-t1").on_click({}, { notify() {}, stop_propagation() {} });
-  draw(view);
-  assert.ok(controls.has("t1:worker:sess:job-1"));
-  assert.ok(controls.has("room-room-1-1"));
-  controls.get("t1:worker:sess:job-1").on_click({}, { notify() {}, stop_propagation() {} });
-  draw(view);
-  assert.ok(controls.has("details-room-t1:worker:job-1"));
-  controls.get("details-room-t1:worker:job-1").on_click({}, { notify() {}, stop_propagation() {} });
+  assert.ok(controls.has("seat-t1:sess:1"), [...controls.keys()].join(", "));
+  controls.get("seat-t1:sess:1").on_click({}, { notify() {}, stop_propagation() {} });
   assert.equal(overlaySpec?.kind, "dialog");
   assert.equal(overlaySpec?.props?.discussion?.room, "room-1");
   const task = overlaySpec.props.discussion;
+  assert.deepEqual([task.owner, task.session, task.id], ["t1", "sess", "job-1"]);
 
   globalThis.roomControl = async (sentTask, action, payload) => {
     assert.equal(sentTask.id, task.id);
@@ -466,4 +698,157 @@ test("organization chart opens the discussion room and main routes the overlay v
   assert.ok(controls.has("discussion-seat-1"));
   controls.get("discussion-close").on_click({}, ctl.cx);
   assert.equal(closedOverlay, "ov-9");
+});
+
+
+test("Legion button remains available when workspace panels omit it", () => {
+  sharedValues.set("workspace.panels", ["files", "changes"]);
+  hostSpaces = [{ id: "s", active: true, tabs: [] }];
+  popup = { props: { part: "tabs" } };
+  hostCalls.length = 0;
+  const ctl = makeCx();
+  const view = new GitUI();
+  view.init({}, ctl.cx);
+  draw(view, ctl.cx);
+  assert.ok(controls.has("panel-legion"));
+  controls.get("panel-legion").on_click({}, ctl.cx);
+  assert.deepEqual(hostCalls.slice(-2), [
+    ["layout.select", { stack: "panel-body", child: "legion" }],
+    ["layout.show", { id: "panel" }],
+  ]);
+  sharedValues.clear();
+});
+
+test("empty Legion has no role placeholders and plus opens a default 4×4 draft", async () => {
+  hostSpaces = [{ id: "s", active: true }];
+  hostAgents = [{ address: "t1", app: "pi", space: "s", focused: true }];
+  hostTerminals = [{ address: "t1", state: "live", labels: {
+    "gitui.children": JSON.stringify({ session: "sess", draft: true, children: [] }),
+  } }];
+  popup = { props: { part: "legion" } };
+  const ctl = makeCx();
+  const view = new GitUI();
+  view.init({}, ctl.cx);
+  draw(view);
+  assert.ok(controls.has("swarm-start"));
+  assert.ok(![...controls.keys()].some(id => id.startsWith("seat-") || id.startsWith("fold-")));
+  controls.get("swarm-new").on_click({}, ctl.cx);
+  draw(view);
+  assert.ok(controls.has("swarm-plan"));
+  assert.ok(nodes.some(node => node.children.includes("4 名负责人 ×（1 + 4 名成员）= 20 名智能体")));
+  assert.deepEqual(nodes.filter(node => node.kind === "input").map(node => node.state.value()), ["水文学家", "博士生"]);
+  assert.ok(nodes.some(node => node.children.includes("写入司令草稿")));
+  const target = nodes.find(node => node.kind === "textarea");
+  target.state.set_value("分析洪水风险并提交报告");
+  const drafts = [];
+  globalThis.draftControl = async (...args) => { drafts.push(args); };
+  hostCalls.length = 0;
+  controls.get("swarm-submit").on_click({}, ctl.cx);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(drafts.length, 1);
+  assert.deepEqual(drafts[0].slice(0, 2), ["t1", "sess"]);
+  assert.match(drafts[0][2], /subagent\.tasks/);
+  assert.match(drafts[0][2], /4 个顶层任务，agent 均为 leader/);
+  assert.match(drafts[0][2], /4 名具名博士生/);
+  assert.match(drafts[0][2], /分析洪水风险/);
+  assert.deepEqual(hostCalls, [["agent.focus", { terminal: "t1" }]]);
+  draw(view);
+  assert.ok(controls.has("swarm-graph"));
+});
+
+test("Legion uses independent workers when no members are assigned", async () => {
+  const { SwarmPlan } = await import("../mods/gitui/legion/plan.js");
+  const plan = new SwarmPlan();
+  plan.members = 0;
+  plan.goal.set_value("分析洪水风险");
+  assert.match(plan.instruction(), /agent 均为 worker/);
+});
+
+test("folding another commander's graph does not alter a saved draft", () => {
+  hostSpaces = [{ id: "s", active: true }];
+  hostAgents = ["a", "b"].map(address => ({ address, app: "pi", space: "s", focused: address === "a" }));
+  const task = (n, parentId) => ({ n, id: `id${n}`, parentId, backend: "sdk", agent: "worker", status: "running", task: "work" });
+  hostTerminals = ["a", "b"].map(address => ({ address, state: "live", labels: {
+    "gitui.children": JSON.stringify({ session: "s1", draft: true, children: [task(1), task(2, "id1")] }),
+  } }));
+  popup = { props: { part: "legion" } };
+  const ctl = makeCx(), view = new GitUI();
+  view.init({}, ctl.cx);
+  draw(view);
+  controls.get("swarm-new").on_click({}, ctl.cx);
+  draw(view);
+  nodes.find(node => node.kind === "textarea").state.set_value("保留目标");
+  hostAgents[0].focused = false; hostAgents[1].focused = true;
+  draw(view);
+  assert.ok(controls.has("seat-b:s1:2"));
+  controls.get("fold-b:s1:1").on_click({}, ctl.cx);
+  draw(view);
+  assert.ok(!controls.has("seat-b:s1:2"));
+  hostAgents[0].focused = true; hostAgents[1].focused = false;
+  draw(view);
+  assert.equal(nodes.find(node => node.kind === "textarea").state.value(), "保留目标");
+});
+
+test("Legion isolates pending drafts by commander and session, including late success and failure", async () => {
+  const terminal = (address, session) => ({ address, state: "live", labels: {
+    "gitui.children": JSON.stringify({ session, draft: true, children: [] }),
+  } });
+  hostSpaces = [{ id: "s", active: true }];
+  hostAgents = ["a", "b"].map(address => ({ address, app: "pi", space: "s", focused: address === "a" }));
+  hostTerminals = [terminal("a", "a1"), terminal("b", "b1")];
+  popup = { props: { part: "legion" } };
+  const ctl = makeCx(), view = new GitUI();
+  view.init({}, ctl.cx);
+  const select = address => { for (const agent of hostAgents) agent.focused = agent.address === address; draw(view); };
+  const goal = () => nodes.find(node => node.kind === "textarea")?.state;
+  const pending = [];
+  globalThis.draftControl = (...args) => new Promise((resolve, reject) => pending.push({ args, resolve, reject }));
+  hostCalls.length = 0;
+  draw(view);
+  controls.get("swarm-new").on_click({}, ctl.cx);
+  draw(view);
+  goal().set_value("A 的目标");
+  controls.get("swarm-submit").on_click({}, ctl.cx);
+  select("b");
+  controls.get("swarm-new").on_click({}, ctl.cx);
+  draw(view);
+  goal().set_value("B 的目标");
+  pending[0].resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  draw(view);
+  assert.equal(goal().value(), "B 的目标");
+  assert.deepEqual(hostCalls, []);
+  select("a");
+  assert.equal(goal().value(), "A 的目标");
+  assert.ok(nodes.some(node => node.children.some(child => typeof child === "string" && child.includes("草稿已写入原司令"))));
+  controls.get("swarm-submit").on_click({}, ctl.cx);
+  select("b");
+  pending[1].reject(new Error("输入框已有内容"));
+  await new Promise(resolve => setImmediate(resolve));
+  draw(view);
+  assert.equal(goal().value(), "B 的目标");
+  select("a");
+  assert.equal(goal().value(), "A 的目标");
+  assert.ok(nodes.some(node => node.children.some(child => typeof child === "string" && child.includes("输入框已有内容"))));
+  controls.get("swarm-submit").on_click({}, ctl.cx);
+  hostTerminals = [terminal("a", "a2"), terminal("b", "b1")];
+  draw(view);
+  controls.get("swarm-new").on_click({}, ctl.cx);
+  draw(view);
+  goal().set_value("新会话目标");
+  pending[2].reject(new Error("旧会话消失"));
+  await new Promise(resolve => setImmediate(resolve));
+  draw(view);
+  assert.equal(goal().value(), "新会话目标");
+  hostTerminals = [terminal("a", "a1"), terminal("b", "b1")];
+  draw(view);
+  assert.equal(goal().value(), "A 的目标");
+  assert.ok(nodes.some(node => node.children.some(child => typeof child === "string" && child.includes("旧会话消失"))));
+  controls.get("swarm-close").on_click({}, ctl.cx);
+  draw(view);
+  controls.get("swarm-new").on_click({}, ctl.cx);
+  draw(view);
+  assert.equal(goal().value(), "");
+  select("b");
+  assert.equal(goal().value(), "B 的目标");
 });

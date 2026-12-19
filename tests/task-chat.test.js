@@ -82,6 +82,29 @@ function feed(chat, y, content, viewport = 120) {
   tick(32);
 }
 
+test("tool rows show distinct previews with a full tooltip and tolerate old records", () => {
+  const chat = new TaskChat();
+  chat.expanded.add(1);
+  ids.clear();
+  const calls = [
+    { name: "ls", args: 'path="src"' }, { name: "ls", args: 'path="test"' },
+    { name: "find", args: 'pattern="*.js" path="src"' }, { name: "find", args: 'pattern="*.ts" path="test"' },
+    { name: "read", args: 'path="a.js" offset=3 limit=9' },
+    { name: "grep", args: 'pattern="hello" path="src" glob="*.js"' },
+    { name: "bash", command: "git status\npwd" }, { name: "read" },
+    { name: "read", args: "x".repeat(900) },
+  ].map((call, i) => ({ ...call, number: i + 1, turn: 1, status: "done" }));
+  chat.tools(theme, calls);
+  for (let i = 0; i < calls.length; i++) {
+    const detail = calls[i].command || calls[i].args;
+    const row = ids.get(`sdk-command-${i + 1}`);
+    if (!detail) { assert.equal(row, undefined); continue; }
+    assert.equal(row.tooltip, detail);
+    assert.equal(row.kids[0], detail.replace(/\s+/g, " "));
+    assert.ok(Object.hasOwn(row, "truncate"));
+  }
+});
+
 test("the outline keeps each heading's level and indents its targets once open", () => {
   stored.clear();
   const chat = new TaskChat();

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { piChildren } from '../mods/gitui/agents/pi-children.js';
-import { configureControlClient, controlRoom, controlTask, createControlClient } from '../mods/gitui/discussion/discussion-client.js';
+import { configureControlClient, controlRoom, controlTask, createControlClient, draftSwarm } from '../mods/gitui/discussion/discussion-client.js';
 
 const base = { agent: 'worker', status: 'running', task: '任务', action: '思考', turns: 0, elapsed: '1s' };
 const sdkSeat = (n, seat, avatar, room = 'room-1') => ({
@@ -183,6 +183,43 @@ test('controlRoom returns the full reply and surfaces transport and protocol fai
   });
 });
 
+test('draftSwarm validates the current master session and transports only a draft request', async () => {
+  const f = fixture([]);
+  f.parent.labels['gitui.children'] = JSON.stringify({ session: 'abc123', children: [], draft: true });
+  f.respond((_, args) => echo(args, { status: 'idle', ok: true }));
+  const text = '编组 "$HOME $(echo x) `id`"\n第二行';
+  await f.client.draftSwarm('mac/t1', 'abc123', text);
+  assert.equal(f.calls.length, 1);
+  const [cmd, args, options] = f.calls[0];
+  assert.equal(cmd, 'sh');
+  assert.deepEqual(args.slice(-5), ['draft', 'abc123', 'master', 't1', JSON.stringify({ text })]);
+  assert.deepEqual(options, { on: 'mac', timeout: 5000 });
+
+  for (const snapshot of [
+    { session: 'next', children: [], draft: true },
+    { session: 'abc123', children: [], draft: false },
+    { session: 'abc123', children: [] },
+  ]) {
+    f.parent.labels['gitui.children'] = JSON.stringify(snapshot);
+    await assert.rejects(f.client.draftSwarm('mac/t1', 'abc123', text), /会话已切换/);
+  }
+  f.parent.labels['gitui.children'] = '{';
+  await assert.rejects(f.client.draftSwarm('mac/t1', 'abc123', text), /会话已切换/);
+  f.parent.labels['gitui.children'] = JSON.stringify({ session: 'abc123', children: [], draft: true });
+  f.parent.state = 'closed';
+  await assert.rejects(f.client.draftSwarm('mac/t1', 'abc123', text), /会话已切换/);
+  f.parent.state = 'live';
+  await assert.rejects(f.client.draftSwarm('mac/t2', 'abc123', text), /会话已切换/);
+  assert.equal(f.calls.length, 1);
+
+  f.respond(() => ({ code: 1, stderr: 'socket expired' }));
+  await assert.rejects(f.client.draftSwarm('mac/t1', 'abc123', text), /socket expired/);
+  f.respond(() => ({ code: 0, stdout: JSON.stringify({ id: 'master', status: 'idle', error: '已有草稿' }) }));
+  await assert.rejects(f.client.draftSwarm('mac/t1', 'abc123', text), /已有草稿/);
+  f.respond(() => ({ code: 0, stdout: JSON.stringify({ id: 'master', status: 'idle' }) }));
+  await assert.rejects(f.client.draftSwarm('mac/t1', 'abc123', text), /未确认/);
+});
+
 test('a real Node process receives JSON payloads without shell expansion', async t => {
   const home = mkdtempSync(join(tmpdir(), 'gitui-discussion-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -200,9 +237,11 @@ test('a real Node process receives JSON payloads without shell expansion', async
 
   const parent = parentOf([sdkSeat(1, 1, 'rain')]);
   const terminals = [parent];
+  const replies = [];
   const exec = (cmd, args) => {
     assert.equal(cmd, 'sh');
     const result = spawnSync('sh', args, { env: { ...process.env, HOME: home, PI_CODING_AGENT_DIR: agent }, encoding: 'utf8' });
+    replies.push(JSON.parse(result.stdout));
     return { code: result.status, stdout: result.stdout, stderr: result.stderr };
   };
   configureControlClient({ exec, terminals: () => terminals, machineOf: () => null });
@@ -217,4 +256,8 @@ test('a real Node process receives JSON payloads without shell expansion', async
   const status = await controlTask(task, 'status');
   assert.equal(status.echo.action, 'status');
   assert.equal(status.echo.payload, null);
+
+  parent.labels['gitui.children'] = JSON.stringify({ session: 'abc123', children: [], draft: true });
+  await draftSwarm('mac/t1', 'abc123', text);
+  assert.deepEqual(replies.at(-1).echo, { action: 'draft', session: 'abc123', id: 'master', parent: 't1', payload: { text } });
 });

@@ -34,7 +34,7 @@ const mocks = {
     layoutOptions, settings, watchFolder, pickFolder, writeTextFile } = globalThis.host;
     export const readTextFile = async () => 'new line\\n';`,
   'gpui-kit': 'export class View {} export const div = globalThis.element, image = div, svg = div, PathBuilder = div, Background = div;',
-  'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = h_flex, ScrollHandle = h_flex,
+  'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = h_flex, ScrollHandle = { new: () => globalThis.testScroll?.() ?? globalThis.element() },
     InputState = h_flex, Input = h_flex, Textarea = h_flex, TextareaState = h_flex, TextView = { markdown: h_flex }, Scrollbar = { vertical: h_flex }, v_virtual_list = h_flex;`,
   './sheet-side/main.js': `export default class {
     render() { return globalThis.host.panes().find(p => p.focused)?.terminal; }
@@ -52,16 +52,18 @@ registerHooks({ resolve(name, ctx, next) {
 globalThis.element = () => new Proxy({}, {
   get(target, key, el) {
     if (key === 'row') return target;
-    return value => {
+    return (value, ...args) => {
+      if (key === 'on_mouse_down') target.mouseDownHandler = args[0];
+      if (key === 'children') (target.childNodes ??= []).push(...value);
       if (key === 'id' && value.startsWith('tab-slot-')) tabSlots.push(target);
-      if (key === 'id' && /^(root-|t[12]:|details-|refresh-changes|stage-all|unstage-all|commit|staged-)/.test(value)) controls.set(value, target);
+      if (key === 'id' && /^(root-|seat-|fold-|refresh-changes|stage-all|unstage-all|commit|staged-)/.test(value)) controls.set(value, target);
       if (key === 'child') (target.childNodes ??= []).push(value);
       target[key] = value;
       return el;
     };
   },
 });
-globalThis.element.new = globalThis.element.fill = globalThis.element.linear_gradient = globalThis.element;
+globalThis.element.new = globalThis.element.fill = globalThis.element.stroke = globalThis.element.linear_gradient = globalThis.element;
 globalThis.window = { paint_path: globalThis.element };
 const { openAddressMenu, openHelper, paste, syncHelperViews } = await import('../mods/gitui/agents/address.js');
 const { default: GitUI } = await import('../mods/gitui/main.js');
@@ -79,7 +81,7 @@ test('Agents reads live focus on each root render without a hover or timer', () 
 
 const tabContext = { spawn() {}, timer: { every() {}, after() {} }, focus_handle: () => ({ focus() {} }) };
 
-test('Legion expands native seats and opens SDK leaves by owner, session and id', () => {
+test('Legion shows native descendants immediately and opens SDK leaves by owner, session and id', () => {
   const labels = child => ({ 'gitui.children': JSON.stringify({ session: 'sess', children: [
     { n: 1, status: 'running', task: 'inspect', ...child },
   ] }) });
@@ -95,22 +97,110 @@ test('Legion expands native seats and opens SDK leaves by owner, session and id'
     view.render();
     controls.get(id).on_click({}, { notify() {} });
   };
+  calls.length = 0;
   click('root-t1');
-  click('root-t1');
-  assert.ok(!controls.has('t1:worker:sess:1'));
-  click('t1:worker:sess:1');
-  assert.ok(!controls.has('t2:scout:sess:job'));
-  click('t2:scout:sess:job');
-  click('details-t2:scout');
+  assert.deepEqual(calls.splice(0), [['agent.focus', { terminal: 't1' }]]);
+  assert.ok(controls.has('seat-t1:sess:1'));
+  assert.ok(controls.has('seat-t2:sess:1'), [...controls.keys()].join(', '));
+  click('seat-t2:sess:1');
   const { owner, session, id } = popup.props.sdkTask;
   assert.deepEqual([owner, session, id], ['t2', 'sess', 'job']);
 });
 
-test('Legion expands SDK reports under their manager without changing the transport owner', () => {
+test('Legion pins one interactive commander outside the scrolling chart at every width', () => {
+  popup = { props: { part: 'legion' } };
+  const view = new GitUI();
+  view.init({}, {});
+  const walk = node => {
+    if (!node || typeof node !== 'object') return [];
+    const row = node.row ?? node;
+    return [row, ...(row.childNodes ?? []).flatMap(walk)];
+  };
+  const render = children => {
+    terminals = [{ address: 't1', state: 'live', labels: {
+      'gitui.children': JSON.stringify({ session: 'sess', children }),
+    } }];
+    return walk(view.render({ notify() {}, timer: { after() {} } }));
+  };
+  const children = Array.from({ length: 4 }, (_, i) => [
+    { n: i * 5 + 1, id: `manager${i}`, agent: 'worker', backend: 'sdk', status: 'running', task: 'work' },
+    ...Array.from({ length: 4 }, (_, j) => ({ n: i * 5 + j + 2, id: `leaf${i}-${j}`,
+      parentId: `manager${i}`, agent: 'worker', backend: 'sdk', status: 'running', task: 'work' })),
+  ]).flat();
+  for (const width of [240, 500]) for (const tasks of [[], children]) {
+    view.legion.view.width = width;
+    const nodes = render(tasks);
+    const roots = nodes.filter(node => node.id === 'root-t1');
+    const scroll = nodes.find(node => node.id === 'swarm-graph');
+    assert.equal(roots.length, 1);
+    assert.ok(!walk(scroll).includes(roots[0]));
+    assert.equal(walk(scroll).filter(node => node.id?.startsWith('seat-')).length, tasks.length);
+    assert.equal(typeof roots[0].on_click, 'function');
+    assert.equal(typeof roots[0].mouseDownHandler, 'function');
+    calls.length = 0;
+    roots[0].on_click();
+    assert.deepEqual(calls.splice(0), [['agent.focus', { terminal: 't1' }]]);
+    let stopped = false;
+    roots[0].mouseDownHandler({}, { stop_propagation() { stopped = true; } });
+    assert.ok(stopped);
+    assert.equal(popup.props.hcAddress, 't1');
+    const canvas = scroll.childNodes[1].row;
+    if (tasks.length) assert.ok(canvas.h > 0);
+    else assert.equal(canvas.h, 0);
+    assert.ok(Number.isFinite(roots[0].h) && roots[0].h > 0);
+    assert.equal(canvas.childNodes[0].row.top, -roots[0].h);
+  }
+});
+
+test('Legion removes a partially scrolled top card after scrolling settles', t => {
+  let offset = 0, pending;
+  globalThis.testScroll = () => ({ offset: () => ({ x: 0, y: offset }), scroll_to_item() {} });
+  t.after(() => { delete globalThis.testScroll; });
+  const cx = { notify() {}, timer: { after(_ms, fn) {
+    const task = { cancel() { if (pending === task) pending = null; }, run() { fn(cx); } };
+    pending = task;
+    return task;
+  } } };
+  terminals = [{ address: 't1', state: 'live', labels: { 'gitui.children': JSON.stringify({
+    session: 'sess', children: [1, 2, 3, 4, 5].map(n => ({ n, id: String(n), agent: 'worker',
+      backend: 'sdk', status: 'running', task: 'work' })),
+  }) } }];
+  popup = { props: { part: 'legion' } };
+  const view = new GitUI();
+  view.init({}, cx);
+  const walk = node => {
+    if (!node || typeof node !== 'object') return [];
+    const row = node.row ?? node;
+    return [row, ...(row.childNodes ?? []).flatMap(walk)];
+  };
+  view.legion.view.width = 240;
+  let nodes = walk(view.render(cx));
+  const seat = n => nodes.find(node => node.id === `seat-t1:sess:${n}`);
+  const root = nodes.find(node => node.id === 'root-t1');
+  assert.ok(Number.isFinite(root.h) && root.h > 0);
+  assert.ok(seat(1) && seat(2) && seat(5));
+  assert.equal(seat(1).top, seat(2).top);
+  assert.ok(seat(5).top > seat(1).top);
+  offset = seat(1).top - root.h + 1;
+  assert.ok(offset > 0 && seat(5).top - root.h >= offset);
+  nodes.find(node => node.id === 'swarm-graph').on_scroll_wheel({}, cx);
+  pending.run();
+  nodes = walk(view.render(cx));
+  assert.ok(!seat(1));
+  assert.ok(!seat(2));
+  assert.ok(seat(5));
+  offset = 0;
+  nodes.find(node => node.id === 'swarm-graph').on_scroll_wheel({}, cx);
+  pending.run();
+  nodes = walk(view.render(cx));
+  assert.ok(seat(1) && seat(2) && seat(5));
+});
+
+test('Legion folds one SDK branch and opens a report without changing the transport owner', () => {
   const sdk = (n, id, parentId) => ({
     n, id, parentId, agent: 'worker', backend: 'sdk', status: 'running', task: 'analyse',
   });
-  const children = [sdk(3, 'leaf', 'middle'), sdk(2, 'middle', 'root'), sdk(1, 'root')];
+  const children = [sdk(3, 'leaf', 'middle'), sdk(2, 'middle', 'root'), sdk(1, 'root'), sdk(4, 'other')];
   const snapshot = JSON.stringify({ session: 'sess', children });
   terminals = [{ address: 't1', state: 'live', labels: { 'gitui.children': snapshot } }];
   popup = { props: { part: 'legion' } };
@@ -120,14 +210,20 @@ test('Legion expands SDK reports under their manager without changing the transp
     controls.clear();
     view.render();
     assert.ok(controls.has(id), id);
-    controls.get(id).on_click({}, { notify() {} });
+    controls.get(id).on_click({}, { notify() {}, stop_propagation() {} });
   };
-  click('t1:worker:sess:root');
-  assert.ok(!controls.has('t1:worker:sess:middle'));
-  click('t1:root:worker:sess:middle');
-  assert.ok(!controls.has('t1:root:middle:worker:sess:leaf'));
-  click('t1:root:middle:worker:sess:leaf');
-  click('details-t1:root:middle:worker');
+  controls.clear();
+  view.render();
+  assert.ok(controls.has('seat-t1:sess:2'), [...controls.keys()].join(', '));
+  assert.ok(controls.has('seat-t1:sess:3'));
+  click('fold-t1:sess:2');
+  controls.clear();
+  view.render();
+  assert.ok(controls.has('seat-t1:sess:2'));
+  assert.ok(!controls.has('seat-t1:sess:3'));
+  assert.ok(controls.has('seat-t1:sess:4'));
+  click('fold-t1:sess:2');
+  click('seat-t1:sess:3');
   const { owner, session, id, parentId } = popup.props.sdkTask;
   assert.deepEqual([owner, session, id, parentId], ['t1', 'sess', 'leaf', 'middle']);
 });
@@ -426,10 +522,8 @@ test('Close Agent targets the live subagent, never its parent or a shared tab', 
 });
 
 test('Close Subagents Dead rechecks activity and protects active reports', async t => {
-  const { isDead } = await import('../mods/gitui/agents/pi-children.js');
-  const now = Date.now(), old = now - 901_000;
-  assert.equal(isDead({ lastActivity: now - 900_000 }, now), false);
-  assert.equal(isDead({ lastActivity: old }, now), true);
+  const now = 2_000_000, old = now - 900_001;
+  t.mock.method(Date, 'now', () => now);
   const owner = { address: 't1', state: 'live', labels: {} };
   terminals = [owner, { address: 't2', parent: 't1', state: 'live' }];
   panes = [];
@@ -438,17 +532,22 @@ test('Close Subagents Dead rechecks activity and protects active reports', async
   }));
   Object.assign(children[2], { parentId: 'id1', lastActivity: now });
   children[3].status = 'pending';
-  children[4].status = 'completed';
+  Object.assign(children[4], { status: 'completed', action: 'Idle' });
   delete children[5].lastActivity;
-  children.push({ n: 8, agent: 'worker', terminal: 't2', task: 'old', status: 'running', lastActivity: old });
+  children.push({ n: 8, agent: 'worker', terminal: 't2', task: 'old', status: 'running', lastActivity: old },
+    ...['waiting', 'paused', 'failed', 'aborted', 'completed'].map((status, i) => ({ ...children[4], n: i + 10,
+      id: status, status, lastActivity: i === 4 ? now : old })),
+    { ...children[0], n: 15, id: 'protected', protectedFromCleanup: true });
   const publish = () => { owner.labels['gitui.children'] = JSON.stringify({ session: 'session1', children }); };
   publish();
   openAddressMenu('t1');
-  assert.deepEqual(popup.props.dead, ['t1/session1/id0', 't1/session1/id4', 't1/session1/id6']);
+  assert.deepEqual(popup.props.dead, ['t1/session1/id0', 't1/session1/id4', 't1/session1/id6',
+    't1/session1/failed', 't1/session1/aborted']);
   const row = new GitUI().render().row.children[2].row;
   assert.equal(row.child, 'Close Subagents Dead');
   children[6].lastActivity = now;
   children[7].n++;
+  children.push({ ...children[4], n: 16, id: 'newly-listed' });
   publish();
   calls.length = 0;
   t.after(() => { gitExec = undefined; settings.clear(); });
@@ -461,7 +560,10 @@ test('Close Subagents Dead rechecks activity and protects active reports', async
   await Promise.all(pending);
   assert.deepEqual(calls, ['id0']);
   openAddressMenu('t1');
-  assert.ok(!popup.props.sdk.includes('t1/session1/id4'));
+  assert.deepEqual([...settings.get('gitui.agents.closedSdk')].sort(),
+    ['aborted', 'failed', 'id0', 'id4'].map(id => `t1/session1/${id}`));
+  for (const id of ['id1', 'id2', 'id3', 'id5', 'id6', 'waiting', 'paused', 'completed', 'protected', 'newly-listed'])
+    assert.ok(popup.props.sdk.includes(`t1/session1/${id}`), id);
 });
 
 test('Dead cleanup uses guarded cancellation and keeps refused tasks visible', async t => {
@@ -492,6 +594,56 @@ test('Dead cleanup uses guarded cancellation and keeps refused tasks visible', a
   assert.ok(popup.props.sdk.includes('t1/session/dead'));
 });
 
+test('Dead cleanup cancels leaves before managers and never hides a refused manager', async t => {
+  const owner = { address: 't1', state: 'live', labels: {} };
+  const old = Date.now() - 901_000;
+  const children = ['parent', 'leaf'].map((id, i) => ({
+    n: i + 1, id, ...(i && { parentId: 'parent' }), status: 'running',
+    task: 'work', agent: 'worker', backend: 'sdk', lastActivity: old,
+  }));
+  const publish = () => { owner.labels['gitui.children'] = JSON.stringify({ session: 'tree', children }); };
+  terminals = [owner]; panes = []; calls.length = 0; publish();
+  t.after(() => { gitExec = undefined; settings.clear(); });
+  gitExec = (_, args) => {
+    const id = args[5];
+    calls.push(id);
+    if (id === 'parent') return { code: 1, stderr: 'descendant still cancelable' };
+    children[1].status = 'aborted'; publish();
+    return { code: 0, stdout: JSON.stringify({ id, status: 'canceling' }) };
+  };
+  openAddressMenu('t1');
+  const row = new GitUI().render().row.children[2].row;
+  const pending = [];
+  row.on_click({}, { spawn(fn) { pending.push(fn()); } });
+  await Promise.all(pending);
+  assert.deepEqual(calls.slice(0, 2), ['leaf', 'parent']);
+  assert.equal(calls[2][0], 'notify');
+  children[0].status = 'aborted'; publish();
+  openAddressMenu('t1');
+  assert.ok(popup.props.sdk.includes('t1/tree/parent'));
+  assert.ok(!popup.props.sdk.includes('t1/tree/leaf'));
+});
+
+test('Normal cleanup skips a manager with a newly added report but cancels selected leaves', async t => {
+  const owner = { address: 't1', state: 'live', labels: {} };
+  const sdk = (n, id, parentId) => ({ n, id, parentId, status: 'running', task: 'work', agent: 'worker', backend: 'sdk' });
+  const children = [sdk(1, 'parent'), sdk(2, 'leaf', 'parent')];
+  const publish = () => { owner.labels['gitui.children'] = JSON.stringify({ session: 'tree', children }); };
+  terminals = [owner]; panes = []; calls.length = 0; publish();
+  t.after(() => { gitExec = undefined; settings.clear(); });
+  gitExec = (_, args) => {
+    calls.push(args[5]);
+    return { code: 0, stdout: JSON.stringify({ id: args[5], status: 'canceling', ok: true }) };
+  };
+  openAddressMenu('t1');
+  const row = new GitUI().render().row.children[1].row;
+  children.push(sdk(3, 'new', 'parent')); publish();
+  const pending = [];
+  row.on_click({}, { spawn(fn) { pending.push(fn()); } });
+  await Promise.all(pending);
+  assert.deepEqual(calls, ['leaf']);
+});
+
 test('Close Subagents targets the original remote SDK snapshot, leaving its owner and new work alone', async t => {
   calls.length = 0;
   const owner = { address: 'mac/t1', state: 'live', labels: {} };
@@ -508,8 +660,8 @@ test('Close Subagents targets the original remote SDK snapshot, leaving its owne
   const cx = { spawn(fn) { pending.push(fn()); } };
   t.after(() => { gitExec = undefined; settings.clear(); });
   gitExec = (_, args, options) => {
-    calls.push([options.on, ...args.slice(3)]);
-    return { code: 0, stdout: JSON.stringify({ id: args[5], status: 'canceling' }) };
+    calls.push([options.on, ...args.slice(3, 7)]);
+    return { code: 0, stdout: JSON.stringify({ id: args[5], status: 'canceling', ok: true }) };
   };
   publish('session1');
   const rows = menuRows();
@@ -524,8 +676,8 @@ test('Close Subagents targets the original remote SDK snapshot, leaving its owne
   rows[3].on_click({}, cx);
   await Promise.all(pending);
   assert.deepEqual(calls.splice(0), [
-    ['mac', 'cancel', 'session1', 'id1', 't1'],
-    ['mac', 'cancel', 'session1', 'id2', 't1'],
+    ['mac', 'cancel-snapshot', 'session1', 'id1', 't1'],
+    ['mac', 'cancel-snapshot', 'session1', 'id2', 't1'],
   ]);
   for (const task of children.slice(0, 3)) task.status = 'aborted';
   publish('session1');

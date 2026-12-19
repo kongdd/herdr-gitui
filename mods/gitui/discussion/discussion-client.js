@@ -1,5 +1,6 @@
 // Plain Node and Herdr share this control client. Keep gpui imports out of this module.
-import { avatars, piChildren } from "../agents/pi-children.js";
+import { avatars, piChildren, piSnapshot } from "../agents/pi-children.js";
+import { canTransfer, transferLeaders, transferParent } from "../agents/transfer.js";
 
 // Never send a slash command to a terminal, or pass label text as shell code.
 const command = `export PATH="$PATH:$HOME/.local/node/bin:$HOME/.local/bin:/opt/homebrew/bin"
@@ -22,6 +23,8 @@ const label = value => typeof value === "string" ? value.slice(0, 4096) : "";
 const active = status => status === "pending" || status === "running";
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const isSeat = value => Number.isSafeInteger(value) && value >= 0;
+const isTaskRef = value => value === null || (typeof value === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(value));
+const transferFields = new Set(["leaderId", "expectedParentId"]);
 
 const roomActions = new Set(["room", "role", "say", "moderate"]);
 const roomFields = new Set(["after"]);
@@ -76,14 +79,18 @@ export function createControlClient({ exec, terminals, machineOf, children = piC
   if ([exec, terminals, machineOf, children].some(fn => typeof fn !== "function"))
     throw new Error("Invalid SDK control client dependencies.");
 
-  // Re-check identity after a master reload or a long-lived dialog.
-  function resolve(task) {
-    const { owner, session, id } = task ?? {};
+  function listedTasks(owner) {
     const all = new Map(terminals().map(k => [k.address, k]));
-    const current = children(all.get(owner), all).find(c => c.owner === owner && c.id === id && c.session === session);
+    return children(all.get(owner), all);
+  }
+
+  // Re-check identity after a master reload or a long-lived dialog.
+  function resolve(task, rows = listedTasks(task?.owner)) {
+    const { owner, session, id } = task ?? {};
+    const current = rows.find(c => c.owner === owner && c.id === id && c.session === session);
     if (!current || typeof owner !== "string" || !/^t[0-9a-z]+$/.test(terminalId(owner)))
       throw new Error("Task is no longer listed.");
-    return { owner, session, id, status: current.status };
+    return current;
   }
 
   async function send(current, action, extra) {
@@ -120,9 +127,43 @@ export function createControlClient({ exec, terminals, machineOf, children = piC
       if (reply.ok !== true) throw new Error("Pi 未确认操作，请刷新任务状态。");
       return reply;
     }
+    if (verb === "cancel-snapshot") {
+      if (!active(current.status)) throw new Error("Task has already ended.");
+      if (!Array.isArray(text) || !text.every(id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,100}$/.test(id)))
+        throw new Error("Invalid cleanup snapshot.");
+      const reply = await send(current, verb, JSON.stringify({ ids: text }));
+      if (reply.ok !== true) throw new Error("Pi 未确认取消，请刷新任务状态。");
+      return reply;
+    }
     if (verb !== "status" && verb !== "cancel" && verb !== "cancel-dead") throw new Error("Unknown SDK action.");
     if ((verb === "cancel" || verb === "cancel-dead") && !active(current.status)) throw new Error("Task has already ended.");
     return send(current, verb);
+  }
+
+  async function transferTask(task, payload) {
+    fields(payload, transferFields, "transfer");
+    const { leaderId, expectedParentId } = payload;
+    if (![...transferFields].every(key => Object.hasOwn(payload, key) && isTaskRef(payload[key])))
+      throw new Error("转交须指定接收组长和当前上级；司令使用 null。");
+
+    const rows = listedTasks(task?.owner);
+    const current = resolve(task, rows);
+    if (!canTransfer(current) || (task.n !== undefined && current.n !== task.n)
+        || transferParent(current) !== expectedParentId)
+      throw new Error("成员状态或直属上级已变化，请重新打开菜单。");
+    const leader = leaderId === null ? null : transferLeaders(current, rows).find(row => row.id === leaderId);
+    if (leaderId === expectedParentId || (leaderId !== null && !leader))
+      throw new Error("接收组长已不可用，请重新打开菜单。");
+
+    let reply;
+    try {
+      reply = await send(current, "transfer", JSON.stringify({ leaderId, expectedParentId }));
+    } catch (error) {
+      throw new Error(`Pi 未确认转交：${error.message}（请检查连接或 Pi 版本）`, { cause: error });
+    }
+    if (reply.ok !== true || reply.target !== current.n || reply.leader !== (leader?.n ?? null))
+      throw new Error("Pi 未确认转交，请检查任务状态或 Pi 版本。");
+    return reply;
   }
 
   async function controlRoom(task, action, payload = {}) {
@@ -132,7 +173,15 @@ export function createControlClient({ exec, terminals, machineOf, children = piC
     return send(current, action, payloadJson(action, payload));
   }
 
-  return { controlTask, controlRoom };
+  async function draftSwarm(owner, session, text) {
+    const current = piSnapshot(terminals().find(t => t.address === owner));
+    if (current?.draft !== true || current.session !== session || !/^t[0-9a-z]+$/.test(terminalId(owner)))
+      throw new Error("司令会话已切换，请重新编组。");
+    const reply = await send({ owner, session, id: "master" }, "draft", JSON.stringify({ text }));
+    if (reply.ok !== true) throw new Error("Pi 未确认写入草稿，请检查输入框。");
+  }
+
+  return { controlTask, controlRoom, draftSwarm, transferTask };
 }
 
 let configured;
@@ -158,6 +207,14 @@ async function client() {
 
 export async function controlTask(task, verb, text) {
   return (await client()).controlTask(task, verb, text);
+}
+
+export async function transferTask(task, payload) {
+  return (await client()).transferTask(task, payload);
+}
+
+export async function draftSwarm(owner, session, text) {
+  return (await client()).draftSwarm(owner, session, text);
 }
 
 export async function controlRoom(task, action, payload = {}) {

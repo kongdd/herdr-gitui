@@ -9,7 +9,8 @@ const elements = new WeakMap();
 globalThis.host = {
   agents: () => agents, terminals: () => terminals, panes: () => panes, spaces: () => spaces, focused: () => focus,
   shared: key => settings.get(key), layoutOptions: () => ({ helpers: settings.get('helpers') }),
-  setAgentOrder: addresses => { order = addresses; },
+  setAgentOrder: addresses => { order = addresses; }, setShared: (key, value) => settings.set(key, value),
+  openOverlay: overlay => calls.push(['overlay', overlay]),
   run: (...args) => calls.push(args), hc: (...args) => calls.push(args), notify: notice => notices.push(notice),
 };
 Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null } });
@@ -19,6 +20,7 @@ globalThis.element = () => {
     if (method === 'when') { if (value) callback(el); }
     else if (method === 'child') node.children.push(value);
     else if (method === 'children') node.children.push(...value);
+    else if (method === 'on_mouse_down') node[method] = callback;
     else node[method] = value;
     return el;
   } });
@@ -228,4 +230,99 @@ test('Malformed snapshots and entries do not hide valid children or alter real h
   assert.deepEqual(childRows(render()).map(n => n.id), ['pi-child-t1-session-t1#2']);
   terminals[1].labels['gitui.children'] = label([child], '');
   assert.deepEqual(childRows(render()), []);
+});
+
+const sdkTask = (n, extra = {}) => ({ ...child, n, id: `id${n}`, backend: 'sdk', status: 'completed', member: `member${n}`, ...extra });
+const sdkRows = rows => rows.flatMap(nodes).filter(n => n.id?.startsWith('sdk-'));
+
+test('reused SDK members keep their row and badge while controls use the latest task', () => {
+  const initial = [sdkTask(1), sdkTask(2), sdkTask(3)];
+  terminals[0].labels['gitui.children'] = label(initial);
+  let rows = sdkRows(render());
+  const ids = rows.map(row => row.id);
+  assert.equal(ids.length, 3);
+  terminals[0].labels['gitui.children'] = label([...initial,
+    sdkTask(4, { reusedFrom: 1, member: 'Alice', status: 'running' }), sdkTask(5),
+    sdkTask(6, { reusedFrom: 2, member: 'Bob', status: 'running' })]);
+  const rendered = render();
+  rows = sdkRows(rendered);
+  assert.equal(rows.length, 4);
+  assert.deepEqual(rows.slice(0, 3).map(row => row.id), ids);
+  assert.ok(text(rows[0]).includes('#1 → #4 Alice'));
+  assert.ok(text(rows[1]).includes('#2 → #6 Bob'));
+  assert.equal(list.rowAddresses.get(ids[0]), '/tasks 4');
+  const wrappers = rendered.flatMap(nodes).filter(n => n.on_click && n.children?.some(c => elements.get(c)?.id === ids[0]));
+  assert.equal(wrappers.length, 1);
+  click(wrappers[0]);
+  assert.equal(calls.at(-1)[1].props.sdkTask.id, 'id4');
+  wrappers[0].on_mouse_down({}, { stop_propagation() {} });
+  assert.equal(calls.at(-1)[1].props.sdkTask.id, 'id4');
+  assert.equal(calls.at(-1)[1].props.sdkTask.n, 4);
+  const badge = rendered.flatMap(nodes).find(n => n.id === 'helper-fold-mac/t1');
+  assert.ok(text(badge).includes('4'));
+});
+
+test('a multi-step reuse chain keeps one rendered entry and opens its latest task', () => {
+  terminals[0].labels['gitui.children'] = label([sdkTask(1), sdkTask(4, { reusedFrom: 1 }),
+    sdkTask(6, { reusedFrom: 1, member: 'Alice', status: 'running' })]);
+  const rendered = render();
+  const [row] = sdkRows(rendered);
+  assert.equal(sdkRows(rendered).length, 1);
+  assert.ok(text(row).includes('#1 → #6 Alice'));
+  assert.equal(list.rowAddresses.get(row.id), '/tasks 6');
+  const wrapper = rendered.flatMap(nodes).find(n => n.on_click && n.children?.some(c => elements.get(c)?.id === row.id));
+  click(wrapper);
+  assert.equal(calls.at(-1)[1].props.sdkTask.id, 'id6');
+});
+
+test('closed reused rows hide older history even if the latest record disappears', async () => {
+  const { closeSubagents, sidebarTasks } = await import('../mods/gitui/agents/address.js');
+  const { piChildren } = await import('../mods/gitui/agents/pi-children.js');
+  const children = [sdkTask(1), sdkTask(4, { reusedFrom: 1 })];
+  terminals[0].labels['gitui.children'] = label(children);
+  const current = () => piChildren(terminals[0], new Map(terminals.map(t => [t.address, t])));
+  closeSubagents({ hcAddress: 'mac/t1', children: [], sdk: ['mac/t1/session/id4'] }, {});
+  assert.deepEqual(sidebarTasks(current()), []);
+  terminals[0].labels['gitui.children'] = label([children[0]]);
+  assert.deepEqual(sidebarTasks(current()), []);
+});
+
+test('a result that just finished stays visible until an explicit cleanup of old results', async t => {
+  const { closeSubagents, openAddressMenu } = await import('../mods/gitui/agents/address.js');
+  let now = 2_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const child = sdkTask(53, { status: 'running', lastActivity: now - 900_001 });
+  const publish = () => { terminals[1].labels['gitui.children'] = label([child]); };
+  const menu = () => {
+    openAddressMenu('t1');
+    return calls.at(-1)[1].props;
+  };
+  const close = props => closeSubagents(props, { spawn() { assert.fail('unexpected cancellation'); } }, true);
+  const row = () => sdkRows(render())[0];
+  publish();
+  const stale = menu();
+  assert.deepEqual(stale.dead, ['t1/session/id53']);
+  Object.assign(child, { status: 'completed', action: 'Idle', lastActivity: now });
+  publish();
+  close(stale);
+  assert.ok(row());
+  now += 900_001;
+  assert.ok(row());
+  close({ hcAddress: 't1' });
+  assert.ok(row());
+  close(menu());
+  assert.equal(row(), undefined);
+  assert.equal(terminals[1].labels['gitui.children'], label([child]));
+});
+
+test('reuse requires a known source and never crosses session or owner, active tasks or report branches', async () => {
+  const { memberRows } = await import('../mods/gitui/agents/pi-children.js');
+  const task = (n, extra = {}) => ({ ...sdkTask(n), owner: 't1', session: 's', ...extra });
+  assert.deepEqual(memberRows([task(1), task(4, { reusedFrom: true })]).map(t => t.n), [1, 4]);
+  assert.equal(memberRows([task(1), task(4, { reusedFrom: 1, session: 'other' })]).length, 2);
+  assert.equal(memberRows([task(1), task(4, { reusedFrom: 1, owner: 't2' })]).length, 2);
+  assert.equal(memberRows([task(1, { status: 'running' }), task(4, { reusedFrom: 1 })]).length, 2);
+  assert.equal(memberRows([task(1), task(2, { parentId: 'id1', status: 'running' }), task(4, { reusedFrom: 1 })]).length, 3);
+  const chain = memberRows([task(1), task(4, { reusedFrom: 1 }), task(6, { reusedFrom: 4 })]);
+  assert.deepEqual(chain.map(t => [t.n, t.reusedFrom]), [[6, 1]]);
 });

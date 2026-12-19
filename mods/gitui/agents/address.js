@@ -1,8 +1,11 @@
 import { svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { focused, layout, notify, openOverlay, panes, run, setShared, shared, terminals } from "herdr";
-import { controlTask } from "../discussion/discussion-client.js";
-import { isDead, piChildren } from "./pi-children.js";
+import { controlTask, transferTask } from "../discussion/discussion-client.js";
+import { transferOptions } from "./transfer.js";
+import { isDead, isOldResult, memberRows, piChildren, piSnapshot } from "./pi-children.js";
+import { archiveCheck, archiveKey, archiveSuggestions, closedKey, taskKey } from "./archive.js";
+import { completedView } from "./completed.js";
 import { showSdkTask } from "../tasks/task-ui.js";
 
 // Only hide Spaces when it shares a vertical split with Agents.
@@ -118,44 +121,161 @@ function subagents(address, all) {
   return [...tree];
 }
 
-const closedKey = "gitui.agents.closedSdk";
-const taskKey = task => `${task.owner}/${task.session}/${task.id}`;
 const active = task => task.status === "pending" || task.status === "running";
 
-// Dismiss results in Agents only. History and resume handles still belong to Pi.
+export function archiveCandidates(owner, all, snapshot = piSnapshot(all.get(owner)), tasks) {
+  const rows = tasks ?? piChildren(all.get(owner), all, snapshot);
+  return archiveSuggestions(snapshot, rows, shared) ?? [];
+}
+
+function saveArchive(rows) {
+  setShared(archiveKey, [...new Set([...(shared(archiveKey) ?? []), ...rows.map(taskKey)])]);
+}
+
+export function archiveSelected(selected) {
+  if (!selected.length) return;
+  const all = new Map(terminals().map(t => [t.address, t]));
+  const key = task => `${taskKey(task)}/${task.n}`;
+  const current = new Set(archiveCandidates(selected[0].owner, all).map(key));
+  if (!selected.every(row => current.has(key(row)))) {
+    notify({ title: "归档成员", body: "成员状态已变化，未归档。请重新核对名单。", level: "error" });
+    return;
+  }
+  saveArchive(selected);
+}
+
+export function archivedTasks(tasks) {
+  const archived = new Set(shared(archiveKey));
+  return memberRows(tasks).filter(task => task.owner && archived.has(taskKey(task)));
+}
+
+export function visibleArchiveTasks(tasks) {
+  const archived = archivedTasks(tasks);
+  if (!archived.length) return tasks;
+  const hidden = new Set();
+  const canArchive = archiveCheck(tasks);
+  for (const row of archived) {
+    if (!canArchive(row)) continue;
+    for (const n of row.memberHistory ?? [row.n]) hidden.add(JSON.stringify([row.owner, row.session, n]));
+  }
+  return tasks.filter(task => !hidden.has(JSON.stringify([task.owner, task.session, task.n])));
+}
+
+export function archiveMember(selected) {
+  const all = new Map(terminals().map(t => [t.address, t]));
+  const tasks = piChildren(all.get(selected.owner), all);
+  const row = memberRows(tasks).find(t => t.owner === selected.owner && t.session === selected.session
+    && t.id === selected.id && t.n === selected.n);
+  if (!archiveCheck(tasks)(row)) {
+    notify({ title: "归档成员", body: "只能归档已结束且没有下属的独立 SDK 成员。", level: "error" });
+    return;
+  }
+  saveArchive([row]);
+}
+
+export function restoreMember(selected) {
+  const all = new Map(terminals().map(t => [t.address, t]));
+  const tasks = piChildren(all.get(selected.owner), all);
+  const row = archivedTasks(tasks).find(t => t.owner === selected.owner && t.session === selected.session
+    && t.id === selected.id && t.n === selected.n);
+  if (!row) return;
+  setShared(archiveKey, (shared(archiveKey) ?? []).filter(key => key !== taskKey(row)));
+}
+
+// Both panels hide dismissed results. History and resume handles still belong to Pi.
 export function sidebarTasks(tasks) {
+  tasks = visibleArchiveTasks(tasks);
   if (!tasks.length) return tasks;
   const closed = new Set(shared(closedKey));
-  return tasks.filter(task => !task.owner || active(task) || !closed.has(taskKey(task)));
+  const hiddenHistory = new Set();
+  for (const row of memberRows(tasks)) {
+    if (!closed.has(taskKey(row)) || !row.memberHistory) continue;
+    for (const n of row.memberHistory) hiddenHistory.add(JSON.stringify([row.owner, row.session, n]));
+  }
+  return tasks.filter(task => !task.owner || active(task) || (!closed.has(taskKey(task))
+    && !hiddenHistory.has(JSON.stringify([task.owner, task.session, task.n]))));
+}
+
+// Expansion belongs to one publisher session, never a global preference.
+const completedKey = (owner, session) => `gitui.agents.completedExpanded.${JSON.stringify([owner, session])}`;
+
+export function completedTasks(tasks) {
+  const row = tasks.find(task => task.owner);
+  const expanded = row ? shared(completedKey(row.owner, row.session)) === true : false;
+  return { ...completedView(tasks, expanded), expanded, owner: row?.owner, session: row?.session };
+}
+
+export function toggleCompleted({ owner, session, expanded }) {
+  if (owner && session) setShared(completedKey(owner, session), !expanded);
+}
+
+// Dynamic reports are separate jobs. A leader's cleanup only follows static team edges.
+const cleanupParent = task => task?.transferred === true ? undefined : task?.parentId;
+
+function reportsByParent(tasks) {
+  const reports = new Map();
+  for (const task of tasks) {
+    const parentId = cleanupParent(task);
+    if (!parentId) continue;
+    if (!reports.has(parentId)) reports.set(parentId, []);
+    reports.get(parentId).push(task);
+  }
+  return reports;
+}
+
+function includeReports(ids, tasks) {
+  const reports = reportsByParent(tasks);
+  for (const id of ids) for (const task of reports.get(id) ?? []) ids.add(task.id);
+  return ids;
+}
+
+function leavesFirst(tasks, rows) {
+  const reports = reportsByParent(rows);
+  const selected = new Set(tasks.map(task => task.id));
+  const seen = new Set(), ordered = [];
+  function visit(task) {
+    if (seen.has(task.id)) return;
+    seen.add(task.id);
+    for (const report of reports.get(task.id) ?? []) visit(report);
+    if (selected.has(task.id)) ordered.push(task);
+  }
+  for (const task of [...tasks].reverse()) visit(task);
+  return ordered;
 }
 
 function sdkChildren(address, all, manager) {
   const tasks = piChildren(all.get(address), all).filter(task => task.owner === address);
   if (!manager) return tasks;
-  if (!tasks.some(t => t.session === manager.session && t.id === manager.id && t.n === manager.n)) return [];
-  const branch = new Set([manager.id]);
-  return tasks.sort((a, b) => a.n - b.n).filter(task => {
-    if (task.session !== manager.session || task.n <= manager.n || !branch.has(task.parentId)) return false;
-    branch.add(task.id);
-    return true;
-  });
+  const rows = tasks.filter(task => task.session === manager.session);
+  if (manager.owner !== address || !rows.some(t => t.id === manager.id && t.n === manager.n)) return [];
+  const branch = includeReports(new Set([manager.id]), rows);
+  branch.delete(manager.id);
+  return rows.filter(task => branch.has(task.id));
 }
 
 // Canceling a manager or discussion also stops its live reports or peers.
-function deadTargets(tasks, snapshot) {
-  const eligible = task => isDead(task) && (!snapshot || snapshot.includes(taskKey(task)));
+function safeTargets(tasks, eligible) {
   const protectedIds = new Set(), protectedRooms = new Set();
   for (const task of tasks) {
     if (!active(task) || eligible(task)) continue;
     if (task.room) protectedRooms.add(task.room);
     protectedIds.add(task.id);
   }
-  for (const task of [...tasks].sort((a, b) => b.n - a.n)) {
-    if (protectedIds.has(task.id) && task.parentId) protectedIds.add(task.parentId);
+  const byId = new Map(tasks.map(task => [task.id, task]));
+  for (const id of protectedIds) {
+    const parent = cleanupParent(byId.get(id));
+    if (parent) protectedIds.add(parent);
   }
-  // Native terminals have no atomic inactivity check; killing one can destroy new work.
   return tasks.filter(task => eligible(task) && (!active(task)
     || (!protectedIds.has(task.id) && !protectedRooms.has(task.room)))).map(taskKey);
+}
+
+function deadTargets(tasks, snapshot) {
+  // Native terminals have no atomic inactivity check; killing one can destroy new work.
+  // This explicit action may also dismiss old results without canceling them.
+  const now = Date.now();
+  return safeTargets(tasks, task => (!snapshot || snapshot.includes(taskKey(task)))
+    && (isDead(task, now) || isOldResult(task, now)));
 }
 
 export function openAddressMenu(address, manager) {
@@ -168,14 +288,30 @@ export function openAddressMenu(address, manager) {
   const tasks = sidebarTasks(sdkChildren(address, byAddress, manager));
   const sdk = tasks.map(taskKey);
   const dead = deadTargets(tasks);
-  if (manager && !sdk.length) return showSdkTask(manager);
-  // Address rows, Close Subagents and Close Subagents Dead, plus Close Agent and the remote address.
-  const rows = 3 + Number(Boolean(parent || tab)) + Number(!manager && address.includes("/"));
-  const height = rows * 31 + 10;
+  const members = manager && piChildren(root, byAddress);
+  const current = manager && memberRows(members).find(t => t.session === manager.session
+    && t.id === manager.id && t.n === manager.n);
+  const archivable = manager && archiveCheck(members)(current);
+  const transfer = manager && transferOptions(manager, current, members);
+  if (manager && !sdk.length && !archivable && !transfer) return showSdkTask(manager);
+  // Address or details row, both cleanup actions, and any rows specific to this member.
+  const rows = 3 + Number(Boolean(archivable)) + Number(Boolean(parent || tab)) + Number(!manager && address.includes("/"));
+  const transferRows = transfer ? 1 + Number(transfer.expectedParentId !== null) + Math.min(transfer.leaders.length, 5) : 0;
   openOverlay({
-    mod: "gitui", kind: "popup", width: 202, height,
-    props: { hcAddress: address, parent, tab, children, sdk, manager, dead },
+    mod: "gitui", kind: "popup", width: transfer ? 278 : 202, height: (rows + transferRows) * 31 + 10,
+    props: { hcAddress: address, parent, tab, children, sdk, manager, dead, archivable, transfer },
   });
+}
+
+export function transferMember(task, payload, cx) {
+  cx.spawn(async () => {
+    try {
+      await transferTask(task, payload);
+      notify({ title: "管理权转交", body: "Pi 已确认；组织树将随任务状态更新。", level: "info" });
+    } catch (error) {
+      notify({ title: "管理权转交", body: error?.message ?? String(error), level: "error" });
+    }
+  }, { owner: null });
 }
 
 export function closeSubagents({ hcAddress, children, sdk, manager, dead }, cx, deadOnly = false) {
@@ -186,7 +322,10 @@ export function closeSubagents({ hcAddress, children, sdk, manager, dead }, cx, 
   const live = new Set(subagents(hcAddress, all));
   if (deadOnly) {
     children = [];
-    sdk = deadTargets(available, dead);
+    sdk = deadTargets(available, dead ?? []);
+  } else {
+    const selected = new Set(sdk);
+    sdk = safeTargets(available, task => selected.has(taskKey(task)));
   }
   for (const terminal of [...children].reverse()) {
     if (live.has(terminal)) run("terminal.kill", { terminal });
@@ -199,37 +338,64 @@ export function closeSubagents({ hcAddress, children, sdk, manager, dead }, cx, 
   const ended = tasks.filter(task => !active(task));
   if (ended.length) hideSdk(ended);
   const running = tasks.filter(active);
-  if (running.length) cx.spawn(() => cancelSdk(running, deadOnly), { owner: null });
+  if (running.length) cx.spawn(() => cancelSdk(running, deadOnly, { hcAddress, manager, sdk, available }), { owner: null });
 }
 
 function hideSdk(tasks) {
   const all = terminals(), byAddress = new Map(all.map(t => [t.address, t]));
   const closed = new Set(shared(closedKey));
   for (const task of tasks) closed.add(taskKey(task));
-  const current = all.flatMap(t => piChildren(t, byAddress).filter(c => c.owner).map(taskKey));
-  setShared(closedKey, current.filter(key => closed.has(key)));
+  const current = all.flatMap(t => piChildren(t, byAddress).filter(c => c.owner));
+  for (const row of memberRows(current)) {
+    if (!closed.has(taskKey(row)) || !row.memberHistory) continue;
+    for (const task of current) {
+      if (task.owner === row.owner && task.session === row.session && row.memberHistory.includes(task.n) && !active(task))
+        closed.add(taskKey(task));
+    }
+  }
+  setShared(closedKey, current.map(taskKey).filter(key => closed.has(key)));
 }
 
-async function cancelSdk(running, deadOnly) {
+async function cancelSdk(running, deadOnly, { hcAddress, manager, sdk, available }) {
+  const currentTargets = () => {
+    const all = new Map(terminals().map(t => [t.address, t]));
+    const tasks = sdkChildren(hcAddress, all, manager);
+    const selected = new Set(sdk);
+    return new Set(deadOnly ? deadTargets(tasks, sdk) : safeTargets(tasks, task => selected.has(taskKey(task))));
+  };
+  if (deadOnly) {
+    let failed = 0;
+    // cancel-dead rejects any cancelable descendant, including another dead task.
+    for (const task of leavesFirst(running, available)) {
+      if (!currentTargets().has(taskKey(task))) continue;
+      try {
+        await controlTask(task, "cancel-dead");
+        hideSdk([task]);
+      } catch { failed++; }
+    }
+    if (failed) notify({ title: "Close Subagents", body: `${failed} 项取消未确认，请核查任务状态。`, level: "error" });
+    return;
+  }
   // Pi cancels a manager's reports and an entire discussion through a single seat.
   const ids = new Set(running.map(task => task.id));
   const rooms = new Set();
   const targets = running.filter(task => {
-    if (ids.has(task.parentId) || rooms.has(task.room)) return false;
+    if (ids.has(cleanupParent(task)) || rooms.has(task.room)) return false;
     if (task.room) rooms.add(task.room);
     return true;
   });
   // Bound remote CLI launches even when the shared SDK pool is full.
   let failed = 0;
   for (let i = 0; i < targets.length; i += 4) {
-    const batch = targets.slice(i, i + 4);
-    const results = await Promise.allSettled(batch.map(task => controlTask(task, deadOnly ? "cancel-dead" : "cancel")));
+    const safe = currentTargets();
+    const batch = targets.slice(i, i + 4).filter(task => safe.has(taskKey(task)));
+    const results = await Promise.allSettled(batch.map(task => controlTask(task, "cancel-snapshot",
+      running.filter(other => other.owner === task.owner && other.session === task.session).map(other => other.id))));
     const confirmed = batch.filter((_, index) => results[index].status === "fulfilled");
     const ids = new Set(confirmed.map(task => task.id));
     const confirmedRooms = new Set(confirmed.map(task => task.room).filter(Boolean));
-    for (const task of [...running].sort((a, b) => a.n - b.n)) {
-      if (ids.has(task.parentId) || (task.room && confirmedRooms.has(task.room))) ids.add(task.id);
-    }
+    for (const task of running) if (confirmedRooms.has(task.room)) ids.add(task.id);
+    includeReports(ids, available);
     hideSdk(running.filter(task => ids.has(task.id)));
     failed += results.filter(r => r.status === "rejected").length;
   }

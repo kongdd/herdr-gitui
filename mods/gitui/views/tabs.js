@@ -261,7 +261,7 @@ export default class Tabs {
       this.selectedIndex = active;
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
-    const enabled = shared("workspace.panels") ?? ["files", "changes", "legion"];
+    const enabled = shared("workspace.panels") ?? ["files", "changes"];
     const windows = w?.platform === "windows";
     const rowWidth = (this.rowWidth ?? Infinity) / settings().zoom;
     const captions = w?.buttons ? 3 * (windows ? 28 : 22) + 2 * 8 + 16 : 0;
@@ -271,7 +271,8 @@ export default class Tabs {
     const right = compact ? 6 : 20;
     const captionWidth = w?.buttons && compact ? 3 * 20 + 2 * 4 : captions;
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
-    const panels = enabled.filter(id => id === "files" || id === "changes" || id === "legion");
+    // Herdr's panel preferences only cover Files and Changes.
+    const panels = ["files", "changes", "legion"].filter(id => id === "legion" || enabled.includes(id));
     const toolWidth = tabRoom < 300 ? 26 : 32;
     const audio = Boolean(friday.token);
     const playing = friday.playing || friday.localPlaying;
@@ -360,7 +361,7 @@ export default class Tabs {
     const fade = side => div().absolute().top(0).h_full().w(36).when(side === "left", el => el.left(0)).when(side === "right", el => el.right(0))
       .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.chrome}00`, t.chrome)).absolute().top(0).left(0).size_full());
     const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
-    this.syncPanel(space, panel, body, enabled, cx);
+    this.syncPanel(space, panel, body, panels, cx);
     const tool = (id, label, icon, action, on = false) =>
       h_flex().id(id).w(toolWidth).h(28).flex_none().items_center().justify_center().rounded(3)
         .cursor_pointer().accessibility_label(label).tooltip(label)

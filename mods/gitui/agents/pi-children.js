@@ -11,10 +11,21 @@ export function sdkState(status) {
   return status === "completed" ? "done" : "idle";
 }
 
-export function isDead(task, now = Date.now()) {
+const ended = new Set(["completed", "failed", "aborted", "partial", "skipped"]);
+
+function pastCleanupAge(task, now) {
   const activity = task.observedActivity ?? task.lastActivity;
-  return task.status !== "pending" && task.protectedFromCleanup !== true && Number.isSafeInteger(activity)
+  return task.protectedFromCleanup !== true && Number.isSafeInteger(activity)
     && activity > 0 && now - activity > 15 * 60_000;
+}
+
+export function isDead(task, now = Date.now()) {
+  return task.status === "running" && pastCleanupAge(task, now);
+}
+
+// Ended SDK results can be dismissed without marking them inactive or canceling them.
+export function isOldResult(task, now = Date.now()) {
+  return Boolean(task.owner) && ended.has(task.status) && pastCleanupAge(task, now);
 }
 
 // Remote timestamps use the publisher's clock; only elapsed local observation is safe.
@@ -30,13 +41,16 @@ function observedActivity(key, child) {
   return observation.at;
 }
 
-export function piChildren(parent, terminals) {
-  if (parent?.state !== "live") return [];
-  const label = parent.labels?.["gitui.children"];
-  if (typeof label !== "string" || !label) return [];
+export function piSnapshot(parent) {
+  const label = parent?.labels?.["gitui.children"];
+  if (parent?.state !== "live" || typeof label !== "string" || !label) return;
   let snapshot;
-  try { snapshot = JSON.parse(label); } catch { return []; }
-  if (typeof snapshot?.session !== "string" || !snapshot.session.trim() || !Array.isArray(snapshot.children)) return [];
+  try { snapshot = JSON.parse(label); } catch { return; }
+  if (validKey(snapshot?.session) && Array.isArray(snapshot.children)) return snapshot;
+}
+
+export function piChildren(parent, terminals, snapshot = piSnapshot(parent)) {
+  if (!snapshot) return [];
 
   const seen = new Set();
   return snapshot.children.flatMap(child => {
@@ -59,8 +73,12 @@ export function piChildren(parent, terminals) {
       if (Object.hasOwn(child, "terminal") || !validKey(snapshot.session) || !validKey(child.id) || seen.has(`sdk:${child.id}`)) return [];
       seen.add(n);
       seen.add(`sdk:${child.id}`);
+      if (child.reusedFrom === true || (Number.isSafeInteger(child.reusedFrom) && child.reusedFrom > 0 && child.reusedFrom < n))
+        progress.reusedFrom = child.reusedFrom;
       const parentId = validKey(child.parentId) ? { parentId: child.parentId } : {};
       const member = typeof child.member === "string" && child.member.trim() ? { member: child.member.slice(0, 80) } : {};
+      for (const key of ["transferable", "acceptsTransfers", "transferred"])
+        if (child[key] === true) progress[key] = true;
       return [{ ...progress, id: child.id, owner: parent.address, ...parentId, ...member, ...discussionSeat(child) }];
     }
     if (!active.has(status)) return [];
@@ -79,15 +97,55 @@ export function piChildren(parent, terminals) {
   });
 }
 
+// Collapse history only in the UI. The latest task keeps its real number and control ID.
+export function memberRows(tasks) {
+  if (!tasks.some(task => Number.isInteger(task.reusedFrom))) return tasks;
+  const slots = new Map();
+  const rows = [];
+  // Keep managers with reports intact: replacing one would orphan its branch.
+  const parents = new Set(tasks.filter(t => t.owner && t.parentId)
+    .map(t => JSON.stringify([t.owner, t.session, t.parentId])));
+  for (const task of [...tasks].sort((a, b) => a.n - b.n)) {
+    if (!task.owner || task.room) {
+      rows.push(task);
+      continue;
+    }
+    const key = n => JSON.stringify([task.owner, task.session, n]);
+    const index = slots.get(key(task.reusedFrom));
+    const prior = rows[index];
+    const hasReports = prior && parents.has(JSON.stringify([prior.owner, prior.session, prior.id]));
+    if (prior && prior.parentId === task.parentId && !active.has(prior.status) && !hasReports) {
+      rows[index] = { ...task, reusedFrom: seatNumber(prior), memberId: prior.memberId ?? prior.id,
+        memberHistory: [...(prior.memberHistory ?? [prior.n]), task.n] };
+      slots.set(key(task.n), index);
+    } else {
+      slots.set(key(task.n), rows.length);
+      if (!prior) slots.set(key(seatNumber(task)), rows.length);
+      rows.push(prior ? { ...task, reusedFrom: true } : task);
+    }
+  }
+  return rows;
+}
+
+export const seatNumber = task => Number.isInteger(task.reusedFrom) ? task.reusedFrom : task.n;
+
 // Group one terminal snapshot for the organization view only. The control client
 // must still be able to find any task by its original owner, session and id.
 export function taskTree(tasks) {
   const nodes = tasks.map(task => ({ ...task }));
-  const sdk = new Map(nodes.filter(t => t.owner).map(t => [t.id, t]));
+  const key = (task, id) => JSON.stringify([task.owner, task.session, id]);
+  const sdk = new Map(nodes.filter(t => t.owner && t.id).map(t => [key(t, t.id), t]));
+  const parent = task => task.parentId && sdk.get(key(task, task.parentId));
   return nodes.filter(task => {
-    const manager = sdk.get(task.parentId);
-    // Numbers increase at dispatch. Missing or stale parents cannot form cycles.
-    if (!manager || manager.owner !== task.owner || manager.session !== task.session || manager.n >= task.n) return true;
+    const manager = parent(task);
+    if (!manager) return true;
+    // A transfer can attach an older worker to a newer leader. Only malformed
+    // cycles are detached, leaving the task rows accessible as roots.
+    const seen = new Set();
+    for (let ancestor = manager; ancestor && !seen.has(ancestor); ancestor = parent(ancestor)) {
+      if (ancestor === task) return true;
+      seen.add(ancestor);
+    }
     (manager.reports ??= []).push(task);
     return false;
   });
