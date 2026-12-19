@@ -8,7 +8,7 @@ import { test } from 'node:test';
 
 let popup, terminals, panes, command, hidden, tabs, gitStatus, gitExec, folder;
 const controls = new Map(), tabSlots = [];
-const calls = [];
+const calls = [], settings = new Map();
 globalThis.host = {
   openOverlay: options => { popup = options; },
   checking: () => false, focused: () => ({ terminal: 't1' }),
@@ -16,7 +16,8 @@ globalThis.host = {
   nextCommand: () => { const key = command; command = null; return key || new Promise(() => {}); },
   props: () => popup.props, closeOverlay() {},
   theme: () => ({ background: '#ffffff', chrome: '#eeeeee', foreground: '#000000', muted: '#888888' }),
-  layoutOptions: () => ({}), settings: () => ({ zoom: 1 }), shared() {},
+  layoutOptions: () => ({}), settings: () => ({ zoom: 1 }), shared: key => settings.get(key),
+  setShared: (key, value) => settings.set(key, value),
   agents: () => [{ address: 't1', app: 'pi', space: 's' }],
   terminals: () => terminals, panes: () => panes, keys: () => [], window: () => ({}),
   spaces: () => [{ id: 's', active: true, folder: folder ?? '/project', tabs }],
@@ -36,6 +37,9 @@ const mocks = {
   'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = h_flex, ScrollHandle = h_flex,
     InputState = h_flex, Input = h_flex, TextView = { markdown: h_flex }, Scrollbar = { vertical: h_flex }, v_virtual_list = h_flex;`,
   './sheet-side/main.js': `export default class {
+    render() { return globalThis.host.panes().find(p => p.focused)?.terminal; }
+  } export const formatShortcut = () => "";`,
+  '../sheet-side/main.js': `export default class {
     render() { return globalThis.host.panes().find(p => p.focused)?.terminal; }
   } export const formatShortcut = () => "";`,
 };
@@ -58,9 +62,9 @@ globalThis.element = () => new Proxy({}, {
 });
 globalThis.element.new = globalThis.element.fill = globalThis.element.linear_gradient = globalThis.element;
 globalThis.window = { paint_path: globalThis.element };
-const { openAddressMenu, openHelper, paste, syncHelperViews } = await import('../mods/gitui/address.js');
+const { openAddressMenu, openHelper, paste, syncHelperViews } = await import('../mods/gitui/agents/address.js');
 const { default: GitUI } = await import('../mods/gitui/main.js');
-const { openTabMenu } = await import('../mods/gitui/menu.js');
+const { openTabMenu } = await import('../mods/gitui/views/menu.js');
 
 test('Agents reads live focus on each root render without a hover or timer', () => {
   popup = { props: { part: 'agents', sidebar: 'sheet-side' } };
@@ -347,10 +351,12 @@ test('Pane copies the clicked remote address and keeps split and close actions',
 
 function menu(address) {
   openAddressMenu(address);
-  assert.equal(popup.height, 72);
+  assert.equal(popup.height, 103);
   const rows = new GitUI().render().row.children;
-  assert.equal(rows[1].row.child, 'Close');
-  return rows[1].row.on_click;
+  assert.equal(rows[1].row.child, 'Close Subagents');
+  assert.equal(rows[1].row.on_click, undefined);
+  assert.equal(rows[2].row.child, 'Close');
+  return rows[2].row.on_click;
 }
 
 test('Pi helpers open one detachable client in their own space, then select or reopen it', () => {
@@ -403,6 +409,54 @@ test('Close targets the live subagent, never its parent or a shared tab', () => 
     ['terminal.kill', { terminal: 'mac/t2' }],
     ['tab.close', { id: 'tab1' }],
   ]);
+});
+
+test('Close Subagents targets the original remote SDK snapshot, leaving its owner and new work alone', async t => {
+  calls.length = 0;
+  const owner = { address: 'mac/t1', state: 'live', labels: {} };
+  terminals = [owner, { address: 't1', state: 'live' }];
+  panes = [{ terminal: owner.address, tab: 'main' }];
+  const sdk = (n, status, parentId) => ({ n, id: 'id' + n, parentId, status, task: 'check', agent: 'worker', backend: 'sdk' });
+  const children = [sdk(1, 'running'), sdk(2, 'pending'), sdk(3, 'running', 'id1'), sdk(4, 'failed')];
+  const publish = session => { owner.labels['gitui.children'] = JSON.stringify({ session, children }); };
+  const menuRows = () => {
+    openAddressMenu(owner.address);
+    return new GitUI().render().row.children.map(el => el.row);
+  };
+  const pending = [];
+  const cx = { spawn(fn) { pending.push(fn()); } };
+  t.after(() => { gitExec = undefined; settings.clear(); });
+  gitExec = (_, args, options) => {
+    calls.push([options.on, ...args.slice(3)]);
+    return { code: 0, stdout: JSON.stringify({ id: args[5], status: 'canceling' }) };
+  };
+  publish('session1');
+  const rows = menuRows();
+  assert.deepEqual(rows.map(row => row.child), ['Copy Address', 'Close Subagents', 'Close']);
+  assert.equal(popup.height, 103);
+  children.push(sdk(5, 'running'));
+  publish('session1');
+  rows[1].on_click({}, cx);
+  await Promise.all(pending);
+  assert.deepEqual(calls.splice(0), [
+    ['mac', 'cancel', 'session1', 'id1', 't1'],
+    ['mac', 'cancel', 'session1', 'id2', 't1'],
+  ]);
+  for (const task of children.slice(0, 3)) task.status = 'aborted';
+  publish('session1');
+  const stale = menuRows();
+  assert.deepEqual(popup.props.sdk, ['mac/t1/session1/id5']);
+  publish('session2');
+  stale[1].on_click({}, cx);
+  assert.deepEqual(calls, []);
+  children[4].status = 'completed';
+  publish('session2');
+  menuRows()[1].on_click({}, cx);
+  const empty = menuRows();
+  assert.deepEqual(empty.map(row => row.child), ['Copy Address', 'Close Subagents', 'Close']);
+  assert.equal(empty[1].on_click, undefined);
+  assert.equal(JSON.parse(owner.labels['gitui.children']).children.length, 5);
+  assert.deepEqual(calls, []);
 });
 
 test('Close Subagents closes only live descendants of the selected row, deepest first', () => {

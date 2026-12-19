@@ -4,8 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { piChildren } from '../mods/gitui/sheet-side/pi-children.js';
-import { configureControlClient, controlRoom, controlTask, createControlClient } from '../mods/gitui/discussion-client.js';
+import { piChildren } from '../mods/gitui/agents/pi-children.js';
+import { configureControlClient, controlRoom, controlTask, createControlClient } from '../mods/gitui/discussion/discussion-client.js';
 
 const base = { agent: 'worker', status: 'running', task: '任务', action: '思考', turns: 0, elapsed: '1s' };
 const sdkSeat = (n, seat, avatar, room = 'room-1') => ({

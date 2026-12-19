@@ -1,8 +1,8 @@
 import { hiddenMachines, hiddenSpaces, machineOf } from "./machines.js";
-import { piChildren, currentChild, sdkState } from "./pi-children.js";
-import { addressMenu, openHelper, syncHelperViews } from "../address.js";
-import { showSdkTask } from "../task-ui.js";
-import { sidebarRow } from "../colors.js";
+import { piChildren, currentChild, sdkState } from "../agents/pi-children.js";
+import { addressMenu, openHelper, sidebarTasks, syncHelperViews } from "../agents/address.js";
+import { showSdkTask } from "../tasks/task-ui.js";
+import { sidebarRow } from "../shared/colors.js";
 import { div, svg } from "gpui-kit";
 import { Button, h_flex, v_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, hc, run, notify, shared, setAgentOrder, window, layoutOptions } from "herdr";
@@ -292,7 +292,7 @@ export class AgentList {
     const hint = [heading, message, sdk && progress.status, sdk && progress.action]
       .filter(value => typeof value === "string" && value).join(" · ");
     return h_flex().mt(3).pl(18).flex_none().items_center().cursor_pointer()
-      .on_mouse_down("right", sdk ? (_e, cx) => { cx.stop_propagation(); open(); } : addressMenu(k.address))
+      .on_mouse_down("right", sdk ? addressMenu(progress.owner, progress) : addressMenu(k.address))
       .on_click(open)
       .children(lines.map(line => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
         .when(Boolean(line), el => el.border_l(1.5).border_color(t.input))
@@ -396,7 +396,7 @@ export class AgentList {
     const families = new Map();
     for (const k of all) {
       if (!visible(k)) continue;
-      if (!rail) for (const child of piChildren(k, terminalsByAddress)) {
+      if (!rail) for (const child of sidebarTasks(piChildren(k, terminalsByAddress))) {
         if (child.terminal) native.set(child.terminal, child);
         else {
           const group = child.owner ? sdkTasks : legacy;

@@ -1,6 +1,9 @@
 import { svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { focused, layout, openOverlay, panes, run, setShared, shared, terminals } from "herdr";
+import { focused, layout, notify, openOverlay, panes, run, setShared, shared, terminals } from "herdr";
+import { controlTask } from "../discussion/discussion-client.js";
+import { piChildren } from "./pi-children.js";
+import { showSdkTask } from "../tasks/task-ui.js";
 
 // Only hide Spaces when it shares a vertical split with Agents.
 function spacesPanel(node) {
@@ -53,11 +56,11 @@ export function paste(cx, list) {
 }
 
 // Capture the clicked row, not the focused terminal. Remote addresses include the machine.
-export function addressMenu(address) {
+export function addressMenu(address, manager) {
   return (_event, cx) => {
     if (!address) return;
     cx.stop_propagation();
-    openAddressMenu(address);
+    openAddressMenu(address, manager);
   };
 }
 
@@ -115,24 +118,83 @@ function subagents(address, all) {
   return [...tree];
 }
 
-export function openAddressMenu(address) {
-  const all = terminals();
-  const parent = all.find(t => t.address === address && t.state === "live")?.parent;
-  const tab = parent ? null : panes().find(p => p.terminal === address)?.tab;
-  const children = subagents(address, all);
-  const height = (parent || tab ? 72 : 41) + (children.length ? 31 : 0);
-  openOverlay({
-    mod: "gitui", kind: "popup", width: 172, height,
-    props: { hcAddress: address, parent, tab, children },
+const closedKey = "gitui.agents.closedSdk";
+const taskKey = task => `${task.owner}/${task.session}/${task.id}`;
+const active = task => task.status === "pending" || task.status === "running";
+
+// Dismiss results in Agents only. History and resume handles still belong to Pi.
+export function sidebarTasks(tasks) {
+  if (!tasks.length) return tasks;
+  const closed = new Set(shared(closedKey));
+  return tasks.filter(task => !task.owner || active(task) || !closed.has(taskKey(task)));
+}
+
+function sdkChildren(address, all, manager) {
+  const tasks = piChildren(all.get(address), all).filter(task => task.owner === address);
+  if (!manager) return tasks;
+  if (!tasks.some(t => t.session === manager.session && t.id === manager.id && t.n === manager.n)) return [];
+  const branch = new Set([manager.id]);
+  return tasks.sort((a, b) => a.n - b.n).filter(task => {
+    if (task.session !== manager.session || task.n <= manager.n || !branch.has(task.parentId)) return false;
+    branch.add(task.id);
+    return true;
   });
 }
 
-export function closeSubagents({ hcAddress, children }) {
-  // Close descendants first, including helpers with their own panes. Never close the root tab.
-  const live = new Set(subagents(hcAddress, terminals()));
+export function openAddressMenu(address, manager) {
+  const all = terminals();
+  const byAddress = new Map(all.map(t => [t.address, t]));
+  const root = byAddress.get(address);
+  const parent = !manager && root?.state === "live" ? root.parent : undefined;
+  const tab = manager || parent ? null : panes().find(p => p.terminal === address)?.tab;
+  const children = manager ? [] : subagents(address, all);
+  const sdk = sidebarTasks(sdkChildren(address, byAddress, manager)).map(taskKey);
+  if (manager && !sdk.length) return showSdkTask(manager);
+  const height = parent || tab ? 103 : 72;
+  openOverlay({
+    mod: "gitui", kind: "popup", width: 172, height,
+    props: { hcAddress: address, parent, tab, children, sdk, manager },
+  });
+}
+
+export function closeSubagents({ hcAddress, children, sdk, manager }, cx) {
+  const all = terminals();
+  // Never include a new child, a replacement session, or the selected agent itself.
+  const live = new Set(subagents(hcAddress, all));
   for (const terminal of [...children].reverse()) {
     if (live.has(terminal)) run("terminal.kill", { terminal });
   }
+  if (!sdk?.length) return;
+
+  const byAddress = new Map(all.map(t => [t.address, t]));
+  const selected = new Set(sdk);
+  const tasks = sdkChildren(hcAddress, byAddress, manager).filter(task => selected.has(taskKey(task)));
+  if (!tasks.length) return;
+  const closed = new Set(shared(closedKey));
+  for (const task of tasks) closed.add(taskKey(task));
+  const current = all.flatMap(t => piChildren(t, byAddress).filter(c => c.owner).map(taskKey));
+  setShared(closedKey, current.filter(key => closed.has(key)));
+
+  const running = tasks.filter(active);
+  if (running.length) cx.spawn(() => cancelSdk(running), { owner: null });
+}
+
+async function cancelSdk(running) {
+  // Pi cancels a manager's reports and an entire discussion through a single seat.
+  const ids = new Set(running.map(task => task.id));
+  const rooms = new Set();
+  const targets = running.filter(task => {
+    if (ids.has(task.parentId) || rooms.has(task.room)) return false;
+    if (task.room) rooms.add(task.room);
+    return true;
+  });
+  // Bound remote CLI launches even when the shared SDK pool is full.
+  let failed = 0;
+  for (let i = 0; i < targets.length; i += 4) {
+    const results = await Promise.allSettled(targets.slice(i, i + 4).map(task => controlTask(task, "cancel")));
+    failed += results.filter(r => r.status === "rejected").length;
+  }
+  if (failed) notify({ title: "Close Subagents", body: `${failed} 项取消未确认，请核查任务状态。`, level: "error" });
 }
 
 export function closeAgent({ hcAddress, parent, tab }) {

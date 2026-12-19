@@ -32,7 +32,7 @@ globalThis.element = () => new Proxy({}, {
   },
 });
 const mocks = {
-  herdr: `export const { agents, terminals, panes, focused, spaces, machines, hc, run, shared,
+  herdr: `export const { agents, terminals, panes, focused, spaces, machines, hc, run, shared, layout,
     setShared, setAgentOrder, window, layoutOptions, checking, openOverlay, closeOverlay, exec, notify, watchFolder } = globalThis.host`,
   'gpui-kit': 'export const div = globalThis.element, svg = div;',
   'gpui-base': `export const h_flex = globalThis.element, v_flex = h_flex, Button = { new: id => h_flex().id(id) },
@@ -40,7 +40,6 @@ const mocks = {
     InputState = { new: () => ({ text: '', on(key, fn) { this[key] = fn; }, value() { return this.text; }, set_value(v) { this.text = v; } }) },
     ScrollHandle = { new: () => ({ offset: () => ({ y: 0 }), viewport_size: () => ({ height: 0 }),
       content_size: () => ({ height: 0 }), scroll_to_item(index) { this.last = index; } }) };`,
-  '../address.js': 'export const addressMenu = () => {}, openHelper = () => {}, syncHelperViews = () => {};',
 };
 registerHooks({ resolve(name, ctx, next) {
   if (!Object.hasOwn(mocks, name)) return next(name, ctx);
@@ -221,7 +220,7 @@ test('machine eyes appear on hover and filter counts, pins, helpers and rail ind
   assert.deepEqual(order, ['mac/t1', 'mac/t2']);
 });
 
-const { SdkTask, controlTask } = await import('../mods/gitui/sdk-task.js');
+const { SdkTask, controlTask } = await import('../mods/gitui/tasks/sdk-task.js');
 const sdk = (n, status = 'running') => ({
   n, status, backend: 'sdk', id: 'worker-' + n, agent: 'reviewer', task: '核对引文 ' + n,
   contextPercent: 0, turns: 4, action: 'read article.md',
@@ -272,6 +271,34 @@ test('100 SDK siblings coexist with native helpers, without terminal addresses o
   settings.clear();
   parent.state = 'finished';
   assert.equal(draw().length, 0);
+});
+
+test('right-clicking an SDK manager offers only its own reports, not siblings or the owner', t => {
+  const tasks = [sdk(1), { ...sdk(2), parentId: 'worker-1' }, sdk(3)];
+  const { publish } = sdkParent(t, 'mac/t1', tasks);
+  const list = new AgentList({}, false);
+  const draw = () => {
+    controls.clear();
+    list.render({ chrome: '#ffffff' }, false);
+  };
+  const rightClick = n => controls.get('sdk-mac/t1-abc123-worker-' + n).container.on_mouse_down({}, { stop_propagation() {} });
+  draw();
+  rightClick(1);
+  assert.equal(globalThis.dialog.kind, 'popup');
+  assert.deepEqual(globalThis.dialog.props.sdk, ['mac/t1/abc123/worker-2']);
+  assert.deepEqual(globalThis.dialog.props.children, []);
+  assert.equal(globalThis.dialog.props.manager.id, 'worker-1');
+  settings.set('gitui.agents.closedSdk', globalThis.dialog.props.sdk);
+  draw();
+  rightClick(2); // Not hidden until Pi confirms the task has ended.
+  assert.equal(globalThis.dialog.props.sdkTask.id, 'worker-2');
+  tasks[1].status = 'aborted';
+  publish(tasks);
+  draw();
+  assert.equal(controls.has('sdk-mac/t1-abc123-worker-2'), false);
+  assert.equal(controls.has('sdk-mac/t1-abc123-worker-3'), true);
+  rightClick(1);
+  assert.equal(globalThis.dialog.props.sdkTask.id, 'worker-1');
 });
 
 test('a pinned nested owner renders each SDK task only once', t => {
@@ -345,6 +372,57 @@ test('SDK chat steers once, ignores stale polls and keeps a rejected draft', asy
   assert.equal(calls.length, 4);
 });
 
+test('SDK task controls follow the confirmed flow state; old servers offer no unsafe actions', async t => {
+  globalThis.active = true;
+  const task = sdk(1);
+  sdkParent(t, 'mac/t1', [task]);
+  const tasks = [], calls = [];
+  const cx = { notify() {}, spawn(fn) { tasks.push(fn(cx)); } };
+  let flow = 'running';
+  globalThis.gitExec = (_, args) => {
+    const action = args[3];
+    calls.push(args.slice(3));
+    if (action === 'pause') flow = 'paused';
+    if (action === 'continue') flow = 'running';
+    if (action === 'interrupt') flow = 'interrupting';
+    const data = action === 'status' ? { flow, canSteer: true, chats: [], tools: [] } : { ok: true };
+    return { code: 0, stdout: JSON.stringify({ id: task.id, status: 'running', ...data }) };
+  };
+  const view = new SdkTask({ sdkTask: { ...task, owner: 'mac/t1', session: 'abc123' } }, cx);
+  const button = name => {
+    controls.clear();
+    view.render({});
+    return controls.get('sdk-' + name);
+  };
+  const flush = async () => { while (tasks.length) await tasks.shift(); };
+  await flush();
+  button('pause').on_click({}, cx);
+  await flush();
+  assert.equal(button('interrupt'), undefined);
+  assert.equal(button('pause'), undefined);
+  button('continue').on_click({}, cx);
+  await flush();
+  const text = '停止旧计划';
+  view.input.set_value(text);
+  const interrupt = button('interrupt');
+  interrupt.on_click({}, cx);
+  interrupt.on_click({}, cx);
+  await flush();
+  assert.equal(view.input.value(), '');
+  assert.deepEqual(calls.filter(c => c[0] !== 'status'), [
+    ['pause', 'abc123', task.id, 't1'], ['continue', 'abc123', task.id, 't1'],
+    ['interrupt', 'abc123', task.id, 't1', JSON.stringify({ text })],
+  ]);
+  assert.equal(button('interrupt'), undefined);
+  flow = undefined;
+  view.request('status', cx);
+  await flush();
+  assert.equal(button('pause'), undefined);
+  assert.equal(button('continue'), undefined);
+  assert.equal(button('interrupt'), undefined);
+  assert.ok(button('send'));
+});
+
 test('SDK rows inspect the correct remote owner and cancel only after explicit confirmation', async t => {
   globalThis.active = true;
   sdkParent(t, 'mac/t1', [sdk(2), sdk(3)]);
@@ -378,6 +456,12 @@ test('SDK rows inspect the correct remote owner and cancel only after explicit c
   await Promise.all(tasks);
   assert.equal(view.task.answer, 'checked');
   assert.equal(button('model').child, 'local/worker');
+  view.task.quotaPaused = true;
+  assert.match(button('model').child, /额度耗尽/);
+  view.task.nextModel = 'backup/worker';
+  assert.equal(button('model').child, 'local/worker → backup/worker（待切换）');
+  delete view.task.nextModel;
+  delete view.task.quotaPaused;
   click('tab-tools');
   assert.equal(button('tools').children.length, 1);
   assert.equal(button('command-1').child, 'git status pwd');

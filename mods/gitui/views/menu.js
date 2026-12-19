@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { closeOverlay, keys, openOverlay, panes, run, terminals, theme, window } from "herdr";
-import { formatShortcut } from "./sheet-side/main.js";
+import { formatShortcut } from "../sheet-side/main.js";
 
 export function openTabMenu(id, space) {
   const candidates = panes().filter(p => p.tab === id && p.terminal);

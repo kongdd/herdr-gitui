@@ -1,30 +1,34 @@
 import { View } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { checking, closeOverlay, nextCommand, props, theme } from "herdr";
-import { closeAgent, closeSubagents, paste } from "./address.js";
-import Tabs, { openApp } from "./tabs.js";
-import Changes from "./changes.js";
-import Legion from "./legion.js";
-import Discussion from "./discussion.js";
-import Menu from "./menu.js";
-import { SdkTask } from "./sdk-task.js";
-import { friday } from "./friday.js";
+import { closeAgent, closeSubagents, paste } from "./agents/address.js";
+import Tabs, { openApp } from "./views/tabs.js";
+import Changes from "./views/changes.js";
+import Legion from "./views/legion.js";
+import Discussion from "./discussion/discussion.js";
+import Menu from "./views/menu.js";
+import { SdkTask } from "./tasks/sdk-task.js";
+import { showSdkTask } from "./tasks/task-ui.js";
+import { friday } from "./audio/friday.js";
 import SheetSide from "./sheet-side/main.js";
 
 function agentMenu(t, options) {
   const { hcAddress, parent, tab, overlay } = options;
-  const item = (id, label, action) => h_flex().id(id).h(31).px(8).rounded(7).items_center()
-    .text_color(t.foreground).cursor_pointer().hover(el => el.bg(t.hover))
-    .on_click((_event, cx) => {
-      closeOverlay(overlay);
-      action(cx);
-    })
-    .child(label);
+  const item = (id, label, action) => {
+    const row = h_flex().id(id).h(31).px(8).rounded(7).items_center().child(label);
+    if (!action) return row.text_color(t.dim).tooltip("没有可关闭的子任务");
+    return row.text_color(t.foreground).cursor_pointer().hover(el => el.bg(t.hover))
+      .on_click((_event, cx) => {
+        closeOverlay(overlay);
+        action(cx);
+      });
+  };
 
-  const items = [item("copy-address", "Copy Address", cx => cx.write_to_clipboard(hcAddress))];
-  if (options.children?.length) {
-    items.push(item("close-subagents", "Close Subagents", () => closeSubagents(options)));
-  }
+  const items = [options.manager
+    ? item("task-details", "Task Details", () => showSdkTask(options.manager))
+    : item("copy-address", "Copy Address", cx => cx.write_to_clipboard(hcAddress))];
+  const hasChildren = options.children?.length || options.sdk?.length;
+  items.push(item("close-subagents", "Close Subagents", hasChildren && (cx => closeSubagents(options, cx))));
   if (parent || tab) items.push(item("close-tab", "Close", () => closeAgent(options)));
   return v_flex().w_full().p(5).bg(t.popover).text_size(12.8).children(items);
 }

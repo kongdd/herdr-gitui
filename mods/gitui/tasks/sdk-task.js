@@ -1,9 +1,9 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, ScrollHandle, TextView } from "gpui-base";
 import { checking, closeOverlay, exec, terminals } from "herdr";
-import { configureControlClient } from "./discussion-client.js";
+import { configureControlClient } from "../discussion/discussion-client.js";
 import { avatar, icon, roles } from "./task-ui.js";
-import { machineOf } from "./sheet-side/machines.js";
+import { machineOf } from "../sheet-side/machines.js";
 
 const label = value => typeof value === "string" ? value.slice(0, 4096) : "";
 const active = status => status === "pending" || status === "running";
@@ -50,7 +50,9 @@ function decision(t, verdict) {
 function header(t, task, owner) {
   const { agent, n, status, elapsed, turns, contextPercent } = task;
   const role = label(agent) || "Subagent";
-  const model = label(task.model) || "未上报";
+  const current = label(task.model) || "未上报";
+  const model = task.nextModel ? `${current} → ${label(task.nextModel)}（待切换）`
+    : task.quotaPaused ? `${current}（额度耗尽，等待换模）` : current;
   const [, symbol, color] = roles.get(role) ?? ["", "layers", t.accent];
   const tint = status === "completed" ? (t.is_dark ? "#49D2A0" : "#087B57")
     : active(status) ? t.accent : t.blocked;
@@ -106,13 +108,12 @@ function chatRow(t, message) {
 
 const visibleCalls = 6;
 
-function timeline(task, page, expanded) {
+function timeline(task, expanded) {
   const tools = Array.isArray(task.tools) ? task.tools : [];
   const offset = Math.max(0, (task.toolCount ?? tools.length) - tools.length);
   const calls = tools.map((call, i) => ({ ...call, number: offset + i + 1 }));
-  const rows = page === "chats" && Array.isArray(task.chats)
-    ? [...task.chats, ...calls].sort((a, b) => a.index - b.index)
-    : calls;
+  const rows = [...(Array.isArray(task.chats) ? task.chats : []), ...calls]
+    .sort((a, b) => a.index - b.index);
   const result = [];
   for (let i = 0; i < rows.length;) {
     if (!rows[i].number) {
@@ -121,7 +122,7 @@ function timeline(task, page, expanded) {
     }
     const start = i;
     while (i < rows.length && rows[i].number) i++;
-    const key = `${page}-${rows[start].number}`;
+    const key = String(rows[start].number);
     const open = expanded.has(key);
     const extra = i - start - visibleCalls;
     result.push(...rows.slice(start, open ? i : Math.min(i, start + visibleCalls)));
@@ -138,7 +139,6 @@ export class SdkTask {
     this.key = sdkTask;
     this.task = sdkTask;
     this.overlay = overlay;
-    this.page = active(sdkTask.status) ? "chats" : "result";
     this.feed = ScrollHandle.new();
     this.input = InputState.new({ placeholder: "补充指令，下一轮生效。Enter 发送" });
     this.input.on("submit", (_, cx) => this.send(cx));
@@ -150,10 +150,11 @@ export class SdkTask {
     });
   }
 
-  send(cx) {
+  send(cx, verb = "steer") {
     const text = this.input.value().trim();
     if (this.busy || !text || !this.task.canSteer || this.task.status !== "running") return;
-    this.request("steer", cx, false, text);
+    if (verb === "interrupt" && this.task.flow !== "running") return;
+    this.request(verb, cx, false, text);
     cx.notify();
   }
 
@@ -172,8 +173,8 @@ export class SdkTask {
       try {
         const reply = await controlTask(this.key, verb, text);
         if (revision !== this.revision) return;
-        if (verb === "steer") {
-          if (this.input.value().trim() === text) this.input.set_value("");
+        if (verb !== "status" && verb !== "cancel") {
+          if (text && this.input.value().trim() === text) this.input.set_value("");
           this.busy = false;
           this.request("status", cx);
           return;
@@ -181,8 +182,8 @@ export class SdkTask {
         if (verb === "cancel") this.cancelled = true;
         this.pollError = "";
         const old = this.task;
-        this.task = { ...old, ...reply };
-        if (this.page !== "result" && (old.chatCount !== reply.chatCount || old.toolCount !== reply.toolCount)) {
+        this.task = { ...old, ...reply, flow: reply.flow };
+        if (old.chatCount !== reply.chatCount || old.toolCount !== reply.toolCount) {
           const end = this.feed.offset().y + this.feed.viewport_size().height;
           if (end >= this.feed.content_size().height - 2) this.follow();
         }
@@ -201,17 +202,17 @@ export class SdkTask {
   }
 
   follow() {
-    const count = timeline(this.task, this.page, this.expanded).length;
+    const count = timeline(this.task, this.expanded).length;
     if (count) this.feed.scroll_to_item(count - 1);
   }
 
   history(t, button) {
-    const { task, page } = this;
-    const list = v_flex().id(`sdk-${page}`).flex_1().min_h(0).overflow_y_scroll().track_scroll(this.feed);
-    if (!Array.isArray(task[page])) return list.child(div().text_color(t.dim)
+    const { task } = this;
+    const list = v_flex().id("sdk-timeline").flex_1().min_h(0).overflow_y_scroll().track_scroll(this.feed);
+    if (!Array.isArray(task.tools) && !Array.isArray(task.chats)) return list.child(div().text_color(t.dim)
       .child(this.busy ? "正在读取…" : "当前 Pi 未提供记录，请更新后开启新会话。"));
-    const rows = timeline(task, page, this.expanded);
-    if (!rows.length) return list.child(div().text_color(t.dim).child(page === "tools" ? "尚未调用工具" : "暂无对话"));
+    const rows = timeline(task, this.expanded);
+    if (!rows.length) return list.child(div().text_color(t.dim).child("暂无记录"));
     return list.children(rows.map(row => {
       if (!row.extra) return row.number ? toolRow(t, row, row.number) : chatRow(t, row);
       const title = row.open ? "收起工具调用" : `展开其余 ${row.extra} 条工具调用`;
@@ -233,51 +234,50 @@ export class SdkTask {
       cx.write_to_clipboard(value);
       this.copied = id;
     }, t.accent);
-    const tab = (id, title, count) => button(`tab-${id}`, Number.isInteger(count) ? `${title} · ${count}` : title,
-      () => {
-        this.page = id;
-        this.confirm = false;
-        if (id !== "result") this.follow();
-      }).when(this.page === id, el => el.bg(t.selected).text_color(t.accent).font_semibold());
-    const limited = this.page !== "result" && (this.task.toolCount > this.task.tools?.length ||
-      (this.page === "chats" && this.task.chatCount > this.task.chats?.length));
+    const limited = this.task.toolCount > this.task.tools?.length || this.task.chatCount > this.task.chats?.length;
+    const flow = !this.cancelled && status === "running" && !this.task.quotaPaused && this.task.flow;
+    const state = { pausing: "等待当前轮结束后暂停", paused: "已暂停，保留会话和并发名额", interrupting: "已请求打断，等待旧操作退出" }[flow];
     const note = this.error || this.pollError || (this.busy ? "正在连接 Pi…" : this.cancelled ? "已请求取消" :
-      this.confirm ? (this.task.room ? "结束整场讨论？" : `取消任务 #${n} 及其下属任务？`) : limited ? "仅显示最近的记录" : "");
+      this.confirm ? (this.task.room ? "结束整场讨论？" : `取消任务 #${n} 及其下属任务？`) :
+      this.task.quotaPaused ? `请在主 Pi 输入 /taskmodel ${n} provider/model 切换模型` : state || (limited ? "仅显示最近的记录" : ""));
 
     return v_flex().size_full().bg(t.popover).text_color(t.foreground).text_size(13)
       .child(header(t, this.task, this.key.owner))
-      .child(h_flex().flex_none().items_center().px(20).pt(12).gap(6)
-        .child(tab("result", "任务详情"))
-        .child(tab("tools", "工具记录", this.task.toolCount))
-        .child(tab("chats", "实时对话", this.task.chatCount))
-        .child(div().flex_1())
-        .when(active(status), el => el.child(div().min_w(0).truncate().text_color(this.task.repeated ? t.blocked : t.muted)
-          .child(this.task.repeated ? "连续 5 轮重复调用，请核查" : label(action)))))
       .child(v_flex().flex_1().min_h(0).px(20).py(12).gap(10)
-        .when(this.page !== "result", el => el.child(this.history(t, button)))
-        .when(this.page === "result", el => el
-          .child(v_flex().flex_none().gap(6).p(12).rounded(10).bg(t.chrome)
-            .child(div().font_semibold().child("任务"))
-            .child(div().id("sdk-prompt").max_h(80).overflow_y_scroll().line_height("20px").child(label(task))))
-          .child(h_flex().flex_none().items_center().gap(10)
-            .child(div().font_semibold().text_size(15).child(active(status) ? "最新回复" : "执行结果"))
-            .when(verdict, el => el.child(decision(t, verdict)))
-            .child(div().flex_1())
-            .when(text, el => el.child(copy("answer", "复制原文", text))))
-          .child(div().flex_1().min_h(0).overflow_hidden()
-            .child(text ? TextView.markdown("sdk-body", body || verdict).raw_html(false).selectable().scrollable().size_full()
-              : div().text_color(t.dim).child(this.busy ? "正在读取…" : "暂无回复")))))
-      .when(this.page === "chats" && status === "running" && this.task.canSteer, el =>
+        .child(v_flex().flex_none().gap(6).p(12).rounded(10).bg(t.chrome)
+          .child(div().font_semibold().child("任务"))
+          .child(div().id("sdk-prompt").max_h(80).overflow_y_scroll().line_height("20px").child(label(task))))
+        .child(h_flex().flex_none().items_center().gap(10)
+          .child(div().font_semibold().text_size(15).child(active(status) ? "最新回复" : "执行结果"))
+          .when(verdict, el => el.child(decision(t, verdict)))
+          .child(div().flex_1())
+          .when(text, el => el.child(copy("answer", "复制原文", text))))
+        .when(text, el => el.child(div().flex_none().h(120).overflow_hidden()
+          .child(TextView.markdown("sdk-body", body || verdict).raw_html(false).selectable().scrollable().size_full())))
+        .when(!text, el => el.child(div().text_color(t.dim).child(this.busy ? "正在读取…" : "暂无回复")))
+        .child(h_flex().flex_none().items_center().gap(10)
+          .child(div().font_semibold().text_size(15).child("任务过程"))
+          .child(div().flex_1())
+          .when(active(status), el => el.child(div().min_w(0).truncate().text_color(this.task.repeated ? t.blocked : t.muted)
+            .child(this.task.repeated ? "连续 5 轮重复调用，请核查" : label(action)))))
+        .child(this.history(t, button)))
+      .when(status === "running" && this.task.canSteer, el =>
         el.child(h_flex().flex_none().items_center().gap(8).px(20).pb(12)
           .child(div().flex_1().min_w(0).h(36).rounded(9).px(10).border_1().border_color(t.border)
             .child(Input.new(this.input).size_full().text_size(13).text_color(t.foreground)))
-          .child(button("send", "发送", cx => this.send(cx), "#FFFFFF").bg(t.accent).hover(el => el.bg(t.accent + "DA")))))
+          .when(!this.busy && flow === "running", row =>
+            row.child(button("interrupt", "打断并发送", cx => this.send(cx, "interrupt"), t.blocked)))
+          .child(button("send", "追加指令", cx => this.send(cx), "#FFFFFF").bg(t.accent).hover(el => el.bg(t.accent + "DA")))))
       .when(note, el => el.child(div().px(20).pb(8).truncate().tooltip(note)
         .text_color(this.error || this.confirm ? t.blocked : t.muted).child(note)))
       .child(h_flex().items_center().gap(6).flex_none().px(14).py(10).border_t(1).border_color(t.border)
         .child(copy("copy", `复制 /tasks ${n}`, `/tasks ${n}`))
         .when(!this.busy, row => row.child(button("refresh", "刷新", cx => this.request("status", cx))))
         .child(div().flex_1())
+        .when(!this.busy && !this.error && flow === "running", row =>
+          row.child(button("pause", "暂停", cx => this.request("pause", cx))))
+        .when(!this.busy && !this.error && (flow === "paused" || flow === "pausing"), row =>
+          row.child(button("continue", flow === "paused" ? "继续" : "撤回暂停", cx => this.request("continue", cx))))
         .when(!this.busy && !this.error && !this.cancelled && active(status), row =>
           row.child(button("cancel", this.confirm ? "确认取消" : "取消任务", cx => {
             if (this.confirm) this.request("cancel", cx);

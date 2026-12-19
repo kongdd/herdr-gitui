@@ -1,4 +1,4 @@
-import { agentControls } from "../address.js";
+import { agentControls } from "../agents/address.js";
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { checking, keys, layout, run, spaces, theme, window } from "herdr";

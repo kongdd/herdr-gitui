@@ -4,8 +4,8 @@
 // switch, right-click for its menu, drag to reorder.
 
 import { hiddenMachines, hiddenSpaces, machineEye, spaceEye } from "./machines.js";
-import { sidebarRow } from "../colors.js";
-import { pushBranch } from "../repository.js";
+import { sidebarRow } from "../shared/colors.js";
+import { pushBranch } from "../shared/repository.js";
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, spaces, machines, panes, run, openOverlay, exec, hc, notify, shared, setShared, watchFolder, window, checking, layoutOptions } from "herdr";

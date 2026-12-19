@@ -2,6 +2,7 @@
   "place": "none",
   "overlay": { "width": 250, "height": 267 },
   "link_handlers": [
-    { "kind": "file", "pattern": "." }
+    { "kind": "file", "pattern": "." },
+    { "kind": "url", "pattern": "[.][pP][dD][fF](#page=[1-9][0-9]*)?$" }
   ]
 }

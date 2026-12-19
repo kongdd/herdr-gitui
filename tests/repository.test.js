@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { githubUrl, location, openProject, openVscodeFile, pushBranch } from '../mods/gitui/repository.js';
+import { githubUrl, location, openProject, openVscodeFile, pushBranch } from '../mods/gitui/shared/repository.js';
 
 test('push only the displayed branch to its tracked upstream and reject stale clicks', async t => {
   const cwd = mkdtempSync(join(tmpdir(), 'space push-'));
@@ -134,9 +134,9 @@ test('local and remote links use the terminal folder without querying Git', asyn
   const uri = `vscode-remote://ssh-remote+work${encoded}`;
   const local = `file://${encoded}`;
   assert.deepEqual(readFileSync(log, 'utf8').split('\0'), [
-    '--folder-uri', uri, '--file-uri', `${uri}/docs/100%2520.md:7:3`, '--goto',
-    '--folder-uri', uri, '--file-uri', `${uri}/docs/%E5%9B%BE.typ:12:2`, '--goto',
-    '--folder-uri', local, '--file-uri', `${local}/docs/%E5%9B%BE.typ:4:1`, '--goto', '',
+    '--folder-uri', uri, '--reuse-window', '--file-uri', `${uri}/docs/100%2520.md:7:3`, '--goto',
+    '--folder-uri', uri, '--reuse-window', '--file-uri', `${uri}/docs/%E5%9B%BE.typ:12:2`, '--goto',
+    '--folder-uri', local, '--reuse-window', '--file-uri', `${local}/docs/%E5%9B%BE.typ:4:1`, '--goto', '',
   ]);
 });
 

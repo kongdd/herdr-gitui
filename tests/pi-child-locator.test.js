@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { piChildren, currentChild, taskTree } from '../mods/gitui/sheet-side/pi-children.js';
+import { piChildren, currentChild, taskTree } from '../mods/gitui/agents/pi-children.js';
 
 const member = { n: 1, agent: 'worker', task: 'Inspect', status: 'running', terminal: 't20' };
 const live = (address, parent) => ({ address, parent, state: 'live' });

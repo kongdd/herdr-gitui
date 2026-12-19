@@ -1,11 +1,11 @@
 import { div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { githubUrl, location, openProject } from "./repository.js";
-import { inkOn, mix } from "./colors.js";
+import { githubUrl, location, openProject } from "../shared/repository.js";
+import { inkOn, mix } from "../shared/colors.js";
 import { openTabMenu } from "./menu.js";
-import { friday } from "./friday.js";
+import { friday } from "../audio/friday.js";
 import { spaces, panes, focused, exec, hc, notify, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
-import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, sidebarButton, togglePosition, hideSidebar, showSidebar } from "./sheet-side/sidebar.js";
+import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, sidebarButton, togglePosition, hideSidebar, showSidebar } from "../sheet-side/sidebar.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.

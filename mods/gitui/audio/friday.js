@@ -33,7 +33,7 @@ async function run(args, options) {
 }
 
 const local = (action, token, ...args) =>
-  run([`${appHome()}/mods/gitui/pi-audio.sh`, action, token, ...args], { timeout: action === "play" ? 600000 : 10000 });
+  run([`${appHome()}/mods/gitui/audio/pi-audio.sh`, action, token, ...args], { timeout: action === "play" ? 600000 : 10000 });
 const remote = (on, token, ids = []) =>
   run(["-c", subscribe, "friday", token, ...ids], { on, timeout: 5000 });
 const warn = e => notify({ title: "Friday", body: String(e.message || e), level: "error" });

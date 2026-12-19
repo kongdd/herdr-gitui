@@ -52,7 +52,7 @@ test('Friday subscribes only to remote Pi, plays once, and cancels active and qu
       return { code: 0 };
     },
   };
-  const { friday } = await import('../mods/gitui/friday.js');
+  const { friday } = await import('../mods/gitui/audio/friday.js');
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);
   friday.init(cx);

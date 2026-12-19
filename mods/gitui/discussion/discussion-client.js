@@ -1,5 +1,5 @@
 // Plain Node and Herdr share this control client. Keep gpui imports out of this module.
-import { avatars, piChildren } from "./sheet-side/pi-children.js";
+import { avatars, piChildren } from "../agents/pi-children.js";
 
 // Never send a slash command to a terminal, or pass label text as shell code.
 const command = `export PATH="$PATH:$HOME/.local/node/bin:$HOME/.local/bin:/opt/homebrew/bin"
@@ -107,13 +107,20 @@ export function createControlClient({ exec, terminals, machineOf, children = piC
 
   async function controlTask(task, verb, text) {
     const current = resolve(task);
-    if (verb === "steer") {
+    if (verb === "steer" || verb === "interrupt") {
       if (current.status !== "running") throw new Error("任务未在执行。");
       if (typeof text !== "string" || !text.trim()) throw new Error("请输入指令。");
       const reply = await send(current, verb, JSON.stringify({ text }));
       if (reply.ok !== true) throw new Error("Pi 未确认指令，请核对对话记录。");
       return reply;
     }
+    if (verb === "pause" || verb === "continue") {
+      if (current.status !== "running") throw new Error("任务未在执行。");
+      const reply = await send(current, verb);
+      if (reply.ok !== true) throw new Error("Pi 未确认操作，请刷新任务状态。");
+      return reply;
+    }
+    if (verb !== "status" && verb !== "cancel") throw new Error("Unknown SDK action.");
     if (verb === "cancel" && !active(current.status)) throw new Error("Task has already ended.");
     return send(current, verb);
   }
@@ -139,7 +146,7 @@ async function client() {
   if (configured) return configured;
   const [{ exec, terminals }, { machineOf }] = await Promise.all([
     import("herdr"),
-    import("./sheet-side/machines.js"),
+    import("../sheet-side/machines.js"),
   ]);
   configured = createControlClient({
     exec: (...args) => exec(...args),

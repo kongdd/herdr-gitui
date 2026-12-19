@@ -105,9 +105,11 @@ export async function openVscodeFile({ on, folder, path, line, column }, exec, h
     folder = path.slice(0, path.lastIndexOf("/")) || "/";
   }
   const base = on ? `vscode-remote://ssh-remote+${authority(host)}` : "file://";
-  const file = base + encodePath(path) + position;
-  // Submit both in one request so Code finds or opens the exact folder window before opening the file.
-  return runCode(exec, "--folder-uri", base + encodePath(folder), "--file-uri", file, "--goto");
+  const file = base + encodePath(path);
+  // Activate the cwd first; a combined request can route the file to another window.
+  await runCode(exec, "--folder-uri", base + encodePath(folder));
+  if (/\.pdf$/i.test(path)) return runCode(exec, "--reuse-window", "--file-uri", file);
+  return runCode(exec, "--reuse-window", "--file-uri", file + position, "--goto");
 }
 
 export async function openProject(app, { cwd, on, platform = "macos" }, exec, hc, launcher) {

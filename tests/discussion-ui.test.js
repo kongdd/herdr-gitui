@@ -150,6 +150,11 @@ const mocks = {
     export const configureControlClient = () => ({ controlRoom: (...args) => globalThis.roomControl(...args), controlTask: async () => { throw new Error("unused"); } });`,
   "./sheet-side/main.js": `export default class { render() { return "side"; } }
     export const formatShortcut = () => "";`,
+  "../sheet-side/main.js": `export default class { render() { return "side"; } }
+    export const formatShortcut = () => "";`,
+  "../discussion/discussion-client.js": `export const controlRoom = (...args) => globalThis.roomControl(...args);
+    export const controlTask = async () => { throw new Error("unused"); };
+    export const configureControlClient = () => ({ controlRoom: (...args) => globalThis.roomControl(...args), controlTask: async () => { throw new Error("unused"); } });`,
 };
 registerHooks({
   resolve(name, context, next) {
@@ -158,8 +163,8 @@ registerHooks({
   },
 });
 
-const model = await import("../mods/gitui/discussion-model.js");
-const { default: Discussion } = await import("../mods/gitui/discussion.js");
+const model = await import("../mods/gitui/discussion/discussion-model.js");
+const { default: Discussion } = await import("../mods/gitui/discussion/discussion.js");
 const { default: GitUI } = await import("../mods/gitui/main.js");
 
 function makeCx() {

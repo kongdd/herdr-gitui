@@ -1,11 +1,11 @@
 import { Background, PathBuilder, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, run, spaces, terminals } from "herdr";
-import { openHelper } from "./address.js";
-import { currentChild, piChildren, sdkState, taskTree } from "./sheet-side/pi-children.js";
+import { openHelper } from "../agents/address.js";
+import { currentChild, piChildren, sdkState, taskTree } from "../agents/pi-children.js";
 
-import { openDiscussion } from "./discussion.js";
-import { avatar, icon, roles, showSdkTask } from "./task-ui.js";
+import { openDiscussion } from "../discussion/discussion.js";
+import { avatar, icon, roles, showSdkTask } from "../tasks/task-ui.js";
 
 const line = text => div().min_w(0).truncate().child(text);
 const dot = color => div().size(7).flex_none().rounded_full().bg(color);
