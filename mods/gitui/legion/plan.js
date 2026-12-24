@@ -25,7 +25,7 @@ export class SwarmPlan {
     const goal = this.goal.value().trim();
     if (!goal) throw new Error("请填写任务目标。");
     if (!this.manual) {
-      return `任务目标：${goal}\n简单任务交给 worker，复杂任务交给 leader 并通过 team 授权分工。优先复用合适的空闲成员，按需扩编，不预设人数。完成后验收、释放成员并汇总结果。`;
+      return `任务目标：${goal}\n简单任务交给 worker，复杂任务交给 leader 并通过 team 授权分工。优先复用共享待命成员，按需扩编，不预设人数；兼容的空闲成员会自动复用。完成后验收、释放成员并汇总结果。`;
     }
     const leader = this.leaderRole.value().trim();
     const member = this.memberRole.value().trim();
