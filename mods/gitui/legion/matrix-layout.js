@@ -1,16 +1,18 @@
+import { currentManager } from "../agents/pi-children.js";
 import { isLeader } from "./roster.js";
 
 const LEADER = 80, MEMBER = 56, GAP = 4, STEP = 12;
 const ROW = 54, PORT = 14;
 
 // Every row has a left reporting line and a separate right bus for its own members.
-export function matrixLayout(owner, teams, width) {
+export function matrixLayout(owner, teams, viewportWidth) {
+  const width = Math.max(viewportWidth, STEP + LEADER + PORT + MEMBER);
   const root = { x: 0, y: 0, h: 0 };
   const boxes = [], bands = [], byNumber = new Map([[0, root]]);
   let height = 0;
   function add(box) {
     boxes.push(box);
-    if (box.task && box.task.owner === owner) byNumber.set(box.task.n, box);
+    if (box.task && box.task.owner === owner && !box.task.historical && Number.isSafeInteger(box.task.n)) byNumber.set(box.task.n, box);
   }
 
   function row(leader, parent, members, label) {
@@ -48,13 +50,15 @@ export function matrixLayout(owner, teams, width) {
     const head = row(node, parent, node.children.filter(child => !isLeader(child)));
     for (const child of node.children) if (isLeader(child)) visit(child, head);
   }
-  const direct = [], detached = [];
+  const direct = [], detached = [], available = [];
   for (const node of teams) {
-    const parent = node.task.parentId ? null : root;
+    if (node.task.memberState === "available" && !isLeader(node)) { available.push(node); continue; }
+    const parent = node.task.memberInfoInvalid || currentManager(node.task) ? null : root;
     if (isLeader(node)) visit(node, parent);
     else (parent ? direct : detached).push(node);
   }
   if (direct.length) row(null, root, direct, "司令直属");
   if (detached.length) row(null, null, detached, "上级未显示");
-  return { root, boxes, bands, byNumber, height };
+  if (available.length) row(null, null, available, "共享池");
+  return { root, boxes, bands, byNumber, width, height };
 }

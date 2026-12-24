@@ -5,6 +5,7 @@ import { TaskChat } from "./task-chat.js";
 import { checking, closeOverlay, exec, notify, pickFolder, terminals, writeTextFile } from "herdr";
 import { configureControlClient } from "../discussion/discussion-client.js";
 import { avatar, icon, roles } from "./task-ui.js";
+import { memberInfo, membershipLabel } from "../agents/pi-children.js";
 import { machineOf } from "../sheet-side/machines.js";
 
 const label = value => typeof value === "string" ? value.slice(0, 4096) : "";
@@ -75,6 +76,8 @@ export class SdkTask {
   revision = 0;
 
   constructor({ sdkTask, overlay }, cx) {
+    this.assignments = sdkTask.assignments ?? [sdkTask];
+    this.assignment = this.assignments.length - 1;
     this.key = sdkTask;
     this.task = sdkTask;
     this.overlay = overlay;
@@ -95,18 +98,32 @@ export class SdkTask {
     });
   }
 
+  selectAssignment(index, cx) {
+    if (index < 0 || index >= this.assignments.length || index === this.assignment) return;
+    ++this.revision;
+    this.assignment = index;
+    this.key = this.task = this.assignments[index];
+    this.chat = new TaskChat();
+    this.input.set_value("");
+    this.busy = this.polling = this.cancelled = this.confirm = this.more = false;
+    this.error = this.pollError = "";
+    this.copied = this.match = undefined;
+    this.request("status", cx);
+  }
+
   send(cx, verb = "steer") {
     const text = this.input.value().trim();
-    if (this.busy || !text || !this.task.canSteer || this.task.status !== "running") return;
+    if (this.key.historical || this.assignment !== this.assignments.length - 1 || this.busy || !text || !this.task.canSteer || this.task.status !== "running") return;
     if (verb === "interrupt" && this.task.flow !== "running") return;
     this.request(verb, cx, false, text);
     cx.notify();
   }
 
   request(verb, cx, poll = false, text) {
-    if (this.busy) return;
+    if (this.busy || (verb !== "status" && (this.key.historical || this.assignment !== this.assignments.length - 1))) return;
     // A foreground action supersedes an in-flight poll, never the other way around.
     const revision = ++this.revision;
+    const key = this.key;
     this.polling = poll;
     this.busy = !poll;
     if (!poll) {
@@ -116,7 +133,7 @@ export class SdkTask {
     }
     cx.spawn(async cx => {
       try {
-        const reply = await controlTask(this.key, verb, text);
+        const reply = await controlTask(key, verb, text);
         if (revision !== this.revision) return;
         if (verb !== "status" && verb !== "cancel") {
           if (text && this.input.value().trim() === text) this.input.set_value("");
@@ -127,7 +144,10 @@ export class SdkTask {
         if (verb === "cancel") this.cancelled = true;
         this.pollError = "";
         const old = this.task;
-        this.task = { ...old, ...reply, flow: reply.flow };
+        const { managerId, memberState, standbyReason, assignable, memberId, ...status } = reply;
+        const membership = memberId === old.memberId
+          ? memberInfo({ managerId, memberState, standbyReason, assignable, memberId }) : {};
+        this.task = { ...old, ...status, ...membership, ...(membership.memberState ? { memberInfoInvalid: false } : {}), flow: reply.flow };
         const message = old.chatCount !== this.task.chatCount || old.answer !== this.task.answer;
         if (active(old.status) && (message || old.toolCount !== this.task.toolCount)) {
           this.chat.follow = this.chat.atBottom();
@@ -200,14 +220,15 @@ export class SdkTask {
       this.copied = id;
     }, t.accent);
     const limited = this.task.toolCount > this.task.tools?.length || this.task.chatCount > this.task.chats?.length;
-    const controllable = active(status) && !this.busy && !this.error && !this.cancelled;
+    const current = !this.key.historical && this.assignment === this.assignments.length - 1;
+    const controllable = current && active(status) && !this.busy && !this.error && !this.cancelled;
     const flow = !this.cancelled && status === "running" && !this.task.quotaPaused && this.task.flow;
     const state = { pausing: "等待当前轮结束后暂停", paused: "已暂停，保留会话和并发名额", interrupting: "已请求打断，等待旧操作退出" }[flow];
     const note = this.error || this.pollError || (this.busy ? "正在连接 Pi…" : this.cancelled ? "已请求取消" :
       this.confirm ? (this.task.room ? "结束整场讨论？" : `取消任务 #${n} 及其下属任务？`) :
       this.task.quotaPaused ? `请在主 Pi 输入 /taskmodel ${n} provider/model 切换模型` : state || (limited ? "仅显示最近的记录" : ""));
 
-    const canSteer = status === "running" && this.task.canSteer && !this.cancelled;
+    const canSteer = current && status === "running" && this.task.canSteer && !this.cancelled;
     const actions = ({ index, text }) => h_flex().absolute().right(0).top(0).bg(t.popover).rounded(7).shadow_sm()
       .text_size(11).items_center()
       .child(copy(`copy-${index}`, "复制", text).h(24))
@@ -237,6 +258,12 @@ export class SdkTask {
           .tooltip(this.expanded ? "还原窗口" : "放大阅读"))
         .child(button("more", "···", () => { this.more = !this.more; }).tooltip("更多操作"))
         .child(button("close", "×", () => closeOverlay(this.overlay)).text_size(18).tooltip("关闭")))
+      .when(membershipLabel(this.task) || !current, el => el.child(div().px(20).py(4).text_size(11).text_color(t.muted)
+        .child(!current ? "历史交付 · 只读" : membershipLabel(this.task))))
+      .when(this.assignments.length > 1, el => el.child(h_flex().id("sdk-history").flex_none().items_center().gap(8).px(20).py(4)
+        .when(this.assignment > 0, row => row.child(button("history-previous", "上一次", cx => this.selectAssignment(this.assignment - 1, cx))))
+        .child(div().text_color(t.muted).child(`${this.assignment + 1} / ${this.assignments.length} · #${n} · ${states.get(status) ?? label(status)}${current ? "" : " · 只读"}`))
+        .when(!current, row => row.child(button("history-next", "下一次", cx => this.selectAssignment(this.assignment + 1, cx))))))
       .when(this.searching, el => el.child(h_flex().flex_none().items_center().px(20).py(4).gap(6).bg(t.chrome)
         .child(Input.new(this.search).flex_1().h(30))
         .child(div().text_color(t.muted).child(position ? `${position} / ${matches.length}` : `${matches.length} 项`))

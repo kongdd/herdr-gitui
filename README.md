@@ -26,6 +26,8 @@ Pi 消息摘要和远端同步均可选，直接回车跳过。只安装本机 H
 
 本地更新时 `git pull` 后再运行同一命令。首次安装或版本变化时，安装器仅向处于 Idle 且输入框确认为空的 Pi 发送 `/reload`。Done 等其他会话请在空闲时手动执行 `/reload`。
 
+运行测试：在仓库根目录执行 `npm test`。测试按职责位于 `tests/{core,agents,ui,legion}`，渲染夹具在 `tests/support`。
+
 ## 集中配置
 
 | 仓库路径 | 内容 |
@@ -74,6 +76,14 @@ Agents 侧栏显示 Pi 子 Agent 的任务编号和上下文用量，点击箭�
 
 悬停司令可查看最近五次可见交互的方向和双方身份，不代表消息已送达。点成员查看任务详情或进入独立终端。SDK 编组用 `team` 指定成员，以 `name` 区分，用 `parent` 指定直属负责人。
 
+**派工开关**：默认开启。主 Pi 执行 `/subagents off` 后，军团面板暂停编组，保留未提交草稿和现有任务；执行 `/subagents on` 恢复。旧版 Pi 未发布开关状态时沿用原界面。
+
+**完成列表**：侧栏和军团按司令会话同步展开状态。归档后收起历史交付，保留最近完成的任务及仍在执行、待命或需要处理的成员。点击「已完成」可重新展开。收起不等于归档，不会删除历史。
+
+**开发计划（P0–P2 自动化联调已通过）**：[成员复用与动态组队](pi-subagents-lite/PLAN.md) · [两端开工清单](TODO.md)。直属派工默认同步；`subagent({agent: "甲", task: "…", background: true})` 返回 `{taskId}`，再用 `subagent({wait: taskId})` 阻塞取回，未取回不能正常结案。同会话续接保留稳定成员身份，每次派工另有编号和 ID；旧任务只读，不能控制新任务。SQLite 保存终态摘要及最新可续接检查点，并非所有对话的全量快照；热重载保留运行期，不等同进程重启。
+
+**动态组队**：点击「编组」默认按需派工，不预设人数；需要固定编制时选择「手动指定人数」。授权名单不是定员；先查本队和共享池，没有合适人选可扩编。负责人通过 `subagent({action:'list',role?,task?})` 查询，`{action:'request',role}` 新建或 `{action:'request',memberId}` 领取，以 `{memberId,task,context:'resume'|'summary'|'fresh',background?}` 派工；后台用 `wait` 取回，`verify(memberId,taskId=latestTaskId,summary)` 核实，`release` 释放。主 Agent 用 `subagent_members({})` 查询或 `{memberId,expectedManagerId,managerId}` 比对转交；负责人使用任务 ID，共享池为 null。旧历史只读；跨队清除私有任务和检查点，核实摘要不是同队真实 checkpoint，不自动评分。`gitui.children.members` 补充实际池中没有可见任务的成员，最多发布 128 人，截断时显示提示；同一会话座位稳定，无任务成员不提供任务操作。显式 `summary` 必须与核实交付来源至少有一个共同文件，引用缺失或冲突时拒绝；独立复核使用 `fresh`。真实发布到军团的自动化覆盖转交、首次派工、释放和截断。自动化验收未覆盖 GUI 手测、真实模型或进程重启后恢复活动团队。
+
 **扩展布局**：`mods/gitui/legion/` 统一处理会话、编组、归档和任务操作。新增布局需实现 `render(t, cx, model)`，返回面板子元素数组，并在 `legion/index.js` 的 `layouts` 中登记名称和视图类。从 `model.teams` 读取组织树，通过 `model.actions` 操作成员，折叠和滚动等界面状态由各布局独立维护。
 
 **实时对话**：打开执行中的 SDK 成员，每 2.5 秒更新模型、公开对话和工具状态。工具记录显示名称、轮次和状态；Bash 可预览截断命令，不显示工具输出。连续 5 轮重复相同调用时会提示核查。输入补充指令后按 Enter，指令只发给当前成员，下一轮生效，不会打断当前工具。请以「已送达」为准，「已排队」不代表已经执行。旧版 Pi 主会话需要更新后新开会话。
@@ -82,7 +92,7 @@ Agents 侧栏显示 Pi 子 Agent 的任务编号和上下文用量，点击箭�
 
 **成员通信**：主模型可用 `subagent_sendMessage` 按任务号发信。编队内获准成员可按名称或任务 ID 联系直属上下级及同一负责人的成员；后台成员可向 `@master` 求助。消息是资料，不是指令。
 
-**回报与干预**：后台成员完成或出错后立即通知主 Pi，不等待整组结束。普通 SDK 任务连续 5 分钟无进展时告警；仅在能安全重试且旧会话已退出时，新建会话接手一次。参见[子代理架构图](https://github.com/kongdd/pi-subagents-lite/blob/main/docs/subagents.svg)和[管理设计](https://github.com/kongdd/pi-subagents-lite/blob/main/docs/subagents.typ)。可复用的检查点空闲 15 分钟后写入 SQLite；Pi 重启后读取检查点仍待实机验证。
+**回报与干预**：后台成员完成或出错后立即通知主 Pi，不等待整组结束。普通 SDK 任务连续 5 分钟无进展时告警；仅在能安全重试且旧会话已退出时，新建会话接手一次。参见[子代理架构图](https://github.com/kongdd/pi-subagents-lite/blob/main/docs/subagents.svg)和[管理设计](https://github.com/kongdd/pi-subagents-lite/blob/main/docs/subagents.typ)。可复用的检查点可写入 SQLite。热重载及重启恢复已用离线 fauxProvider、真实 SDK、实际 GitUI 模块和 socket 验证，重启使用两个独立进程；不等同 GUI 手测或真实模型联调。续接后的前台任务保留有界交付摘要，失败或取消可重试，成功后不可重放；审批拒绝或异常不会消费检查点。
 
 **模型选择**：新派工依次采用项目设置、全局设置、角色模板、主 Pi 模型。用 `/subagents` 配置项目角色模型，加 `global` 改全局默认值；不会按任务自动挑选模型。候选复用只继承旧对话，指定 `resume` 则沿用原模型。
 
@@ -125,3 +135,6 @@ Pi 原生子 Agent 完成任务后保持空闲。在主 Pi 输入 `/tasks 2 继�
 打开时每 60 秒续订远端 Pi 终端，150 秒无续订自动失效。`gitui.audio` 标签仅含临时标识，MP3 通过 `hc exec` 拉取，无需转发端口或改写 `Friday.json`。
 
 验证：`npm test`。
+
+
+**整编接口**：主 Agent 在阶段结束或用户要求时决定整编，不设固定评分、人数或闲置阈值；Leader 按需留队或释放，`end` 归池。先调用 `subagent_members({action:'preview'})`，再提交 `{action:'archive'|'recall',previewId,memberIds}`；令牌一次性使用，执行时逐人复查并报告保留、归档、跳过和召回。军团面板及司令、成员菜单使用同一核对框；截断或计数不一致禁止确认，旧快照仅支持本地隐藏，不等同 SDK 归档。旧会话若缺少整编接口，须在新版 Pi 运行时中使用该功能。

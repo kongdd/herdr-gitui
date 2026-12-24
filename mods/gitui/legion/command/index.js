@@ -95,7 +95,7 @@ export default class Command {
         .w(box.w).h(box.bottom - box.y).rounded(8).bg(t.is_dark ? "#9893FF14" : "#6155D510"));
     }
     if (graph.directLabel) drawing.child(div().absolute().left(2 * stem).top(graph.directLabel.y)
-      .text_color(t.muted).text_size(11).font_semibold().child(`直属成员 · ${graph.directLabel.count}`));
+      .text_color(t.muted).text_size(11).font_semibold().child(`${graph.directLabel.detached ? "其他成员" : "直属成员"} · ${graph.directLabel.count}`));
     drawing.children(this.links.render(t, cx, model, graph));
     labelSeats(graph.boxes);
     for (const box of graph.boxes) {
@@ -114,7 +114,7 @@ export default class Command {
         const next = Math.floor(width / settings().zoom);
         if (next > 0 && next !== this.width) { this.width = next; cx.notify(); }
       }).child(div().h(0).flex_none()).child(canvas);
-    if (!teams.length) view.child(v_flex().items_center()
+    if (create && !teams.length) view.child(v_flex().items_center()
       .child(div().w(2).h(28).bg("#8C79E6"))
       .child(h_flex().id("swarm-start").items_center().gap(6).h(34).rounded_full().px(16).cursor_pointer()
         .border_1().border_color("#8C79E6").bg("#805AF61A").hover(el => el.bg("#805AF634"))

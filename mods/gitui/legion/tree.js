@@ -3,6 +3,7 @@ import { h_flex, v_flex } from "gpui-base";
 import { workerStatusIcon } from "../shared/worker-status.js";
 import { icon, roles } from "../tasks/task-ui.js";
 import { line } from "./elements.js";
+import { currentManager, membershipLabel, seatStatus } from "../agents/pi-children.js";
 import { isLeader } from "./roster.js";
 
 const ROW = 40;
@@ -45,23 +46,23 @@ function branches(t, node, depth, guides, last, collapsed, toggle) {
 function member(t, node, parent, actions, gutter, compactDepth) {
   const { task } = node;
   const leader = isLeader(node);
-  const state = actions.status(task);
+  const state = seatStatus(task, actions.status);
   const alert = state.color === "blocked";
   const name = memberName(task);
   const description = task.task?.trim() || task.action?.trim() || "";
-  const manager = parent ? `#${parent.task.n} ${memberName(parent.task)}` : task.parentId ? "未显示" : "司令";
-  const label = `#${task.n} ${name}${leader ? " · 组长" : ""} · ${state.label}`;
-  const summary = `${compactDepth ? `↑#${parent.task.n} · ` : ""}${description.replace(/\s+/g, " ") || "暂无任务摘要"}`;
+  const manager = parent ? `${parent.task.n ? `#${parent.task.n} ` : ""}${memberName(parent.task)}` : task.memberState === "available" ? "共享池" : task.memberInfoInvalid ? "未知" : currentManager(task) ? "未显示" : "司令";
+  const label = `${task.n ? `#${task.n} ` : ""}${name}${leader ? " · 组长" : ""} · ${task.seatOnly ? membershipLabel(task) : state.label}`;
+  const summary = task.historical ? "历史交付 · 只读" : membershipLabel(task) || `${compactDepth && parent.task.n ? `↑#${parent.task.n} · ` : ""}${description.replace(/\s+/g, " ") || "暂无任务摘要"}`;
   return h_flex().id(`seat-${node.key}`).role("tree_item").accessibility_label(label)
     .w_full().h(ROW).flex_none().min_w(0).items_center().gap(5).pr(5).rounded(6)
     .when(alert, el => el.bg(t.blocked + "18"))
     .tooltip(`${label}\n上级：${manager}${description ? `\n${description}` : ""}`)
-    .when(task.owner || task.terminal, el => el.cursor_pointer().hover(el => el.bg(alert ? t.blocked + "30" : t.hover))
-      .on_click(() => actions.openMember(node)).on_mouse_down("right", actions.menuMember(node)))
+    .when(!task.seatOnly && (task.owner || task.terminal), el => el.cursor_pointer().hover(el => el.bg(alert ? t.blocked + "30" : t.hover))
+      .on_click(() => actions.openMember(node)).when(!task.historical, row => row.on_mouse_down("right", actions.menuMember(node))))
     .child(gutter)
     .child(v_flex().flex_1().min_w(0).gap(2)
       .child(h_flex().min_w(0).items_center().gap(4).text_size(12)
-        .child(div().flex_none().text_color(t.muted).child(`#${task.n}`))
+        .when(task.n, el => el.child(div().flex_none().text_color(t.muted).child(`#${task.n}`)))
         .when(leader, el => el.child(div().flex_none().text_size(10).text_color(t.accent).child("组长")))
         .child(line(name).flex_1().font_semibold()))
       .child(line(summary).text_size(11).text_color(t.muted)))

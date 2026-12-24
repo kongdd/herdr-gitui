@@ -5,7 +5,7 @@ export function compactLabels(members) {
   const labels = members.map(({ name, n, width }) => {
     const chars = Array.from(name);
     const count = capacity(width);
-    return chars.length <= count ? name : count >= 2 ? chars.slice(-count).join("") : `#${n}`;
+    return chars.length <= count ? name : count >= 2 ? chars.slice(-count).join("") : n ? `#${n}` : name;
   });
   // A suffix or a fallback number can collide with another displayed name.
   for (;;) {
@@ -13,7 +13,7 @@ export function compactLabels(members) {
     for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
     let changed = false;
     for (let i = 0; i < labels.length; i++) {
-      const fallback = `#${members[i].n}`;
+      const fallback = members[i].n ? `#${members[i].n}` : members[i].name;
       if (counts.get(labels[i]) > 1 && labels[i] !== fallback) {
         labels[i] = fallback;
         changed = true;

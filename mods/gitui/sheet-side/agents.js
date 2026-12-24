@@ -1,5 +1,5 @@
 import { hiddenMachines, hiddenSpaces, machineOf } from "./machines.js";
-import { piChildren, currentChild, memberRows, seatNumber, sdkState, isDead } from "../agents/pi-children.js";
+import { piChildren, piSnapshot, currentChild, memberRows, memberRowKey, seatNumber, sdkState, isDead, membershipLabel } from "../agents/pi-children.js";
 import { addressMenu, completedTasks, openHelper, sidebarTasks, syncHelperViews, toggleCompleted } from "../agents/address.js";
 import { showSdkTask } from "../tasks/task-ui.js";
 import { sidebarRow } from "../shared/colors.js";
@@ -293,7 +293,7 @@ export class AgentList {
       .replace(/^<hc from="[^"]+">\s*|\s*<\/hc>$/g, "");
     const message = preview !== title && preview;
     const percent = progress?.contextPercent;
-    const id = sdk ? `sdk-${progress.owner}-${progress.session}-${progress.memberId ?? progress.id}` : `helper-${parent.address}-${k.address}`;
+    const id = sdk ? `sdk-${progress.owner}-${progress.session}-${memberRowKey(progress, progress.seatId ?? progress.id)}` : `helper-${parent.address}-${k.address}`;
     const open = () => sdk
       ? showSdkTask(progress)
       : openHelper(k, parent.space);
@@ -301,7 +301,8 @@ export class AgentList {
     const dead = sdk && isDead(progress);
     const nativeStatus = status === "idle" && k?.status === "done" ? "done" : status;
     const worker = workerStatus(sdk ? progress.status : nativeStatus, { sdk, dead });
-    const hint = [heading, leader && "组长", message, dead && "Dead Subagent", sdk && progress.status, sdk && progress.action]
+    const membership = sdk && membershipLabel(progress);
+    const hint = [heading, leader && "组长", membership, message, dead && "Dead Subagent", sdk && progress.status, sdk && progress.action]
       .filter(value => typeof value === "string" && value).join(" · ");
     return h_flex().mt(3).pl(18).flex_none().items_center().cursor_pointer()
       .on_mouse_down("right", sdk ? addressMenu(progress.owner, progress) : addressMenu(k.address))
@@ -314,6 +315,7 @@ export class AgentList {
         .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(heading))
         .when(leader, el => el.child(div().flex_none().px(4).rounded(4).bg("#934419")
           .text_color("#FFFFFF").text_size(10).font_semibold().tooltip("组长").child("组长")))
+        .when(membership, el => el.child(div().flex_none().max_w(90).truncate().text_size(10).text_color(t.dim).tooltip(membership).child(membership)))
         .when(Number.isFinite(percent), el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${percent}%`)))
         .when(showApp(app, title), el => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(app)))
         .when(queued, el => el.child(div().text_size(10.5).text_color(t.dim).child("Queued")))
@@ -410,7 +412,8 @@ export class AgentList {
     for (const k of all) {
       if (!visible(k)) continue;
       if (!rail) {
-        const result = completedTasks(sidebarTasks(piChildren(k, terminalsByAddress)));
+        const snapshot = piSnapshot(k);
+        const result = completedTasks(sidebarTasks(piChildren(k, terminalsByAddress, snapshot)), snapshot);
         if (result.count) completed.set(k.address, result);
         for (const child of memberRows(result.tasks)) {
           if (child.terminal) native.set(child.terminal, child);

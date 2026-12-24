@@ -15,7 +15,7 @@ export function compactHeader(t, { master, title, caption, detail, teams, action
       .child(line(caption || "MASTER").text_size(10).text_color(t.muted)))
     .child(div().flex_none().text_size(11).child(`${teams.filter(isLeader).length} 组 · ${headcount(teams)} 人`));
   const header = v_flex().mx(10).flex_none().child(root);
-  if (!teams.length) header.child(div().id("swarm-start").mt(12).py(7).text_center().rounded(7)
+  if (create && !teams.length) header.child(div().id("swarm-start").mt(12).py(7).text_center().rounded(7)
     .cursor_pointer().text_color(t.accent).hover(el => el.bg(t.hover)).child("＋ 组建第一支小队").on_click(create));
   return header;
 }

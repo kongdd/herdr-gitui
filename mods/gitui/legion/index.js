@@ -43,7 +43,8 @@ export default class Legion {
 
   render(t, cx) {
     const { space, all, live, roots, master, snapshot, session } = currentSession();
-    const plan = this.plans.get(session);
+    const enabled = snapshot?.subagents !== false;
+    const plan = enabled ? this.plans.get(session) : undefined;
     this.activePlan = plan;
     if (!master) return div().id("legion").p(16).text_size(12).text_color(t.muted).child("当前空间没有 Pi 会话");
     if (plan) {
@@ -56,7 +57,7 @@ export default class Legion {
         cx.notify();
       }, active);
     }
-    const create = (_, cx) => {
+    const create = enabled ? (_, cx) => {
       if (this.plans.size >= 32) {
         const oldest = [...this.plans].find(([, draft]) => !draft.busy);
         if (!oldest) return;
@@ -64,14 +65,15 @@ export default class Legion {
       }
       this.plans.set(session, new SwarmPlan());
       cx.notify();
-    };
+    } : undefined;
     const title = a => all.get(a.address)?.labels?.["gitui.task"] || a.pane_name || a.title || a.tab_name || a.address;
     const { tasks, completed, members, teams } = readRoster(master.address, all, snapshot, sidebarTasks, completedTasks);
     const panel = this.panel.render(t, {
       session, master, roots, title, completed, create, archived: archivedTasks(tasks),
-      candidates: () => archiveCandidates(master.address, all, snapshot, tasks),
+      snapshot, candidates: () => archiveCandidates(master.address, all, snapshot, tasks),
       layouts, layout: this.layout, selectLayout: id => this.selectLayout(id),
     });
+    if (snapshot?.membersTruncated === true) panel.child(div().mx(12).text_color(t.muted).child("成员名单已截断，仅显示部分成员"));
     const signals = snapshot?.signals;
     const model = {
       session, master, title: title(master), teams, tasks: members, create, signals,

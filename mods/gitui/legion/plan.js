@@ -11,6 +11,7 @@ const AreaState = base.TextareaState ?? InputState;
 
 export class SwarmPlan {
   constructor() {
+    this.manual = false;
     this.leaders = 4;
     this.members = 4;
     this.leaderRole = InputState.new({ value: "水文学家", placeholder: "一级职业" });
@@ -21,10 +22,14 @@ export class SwarmPlan {
   }
 
   instruction() {
+    const goal = this.goal.value().trim();
+    if (!goal) throw new Error("请填写任务目标。");
+    if (!this.manual) {
+      return `任务目标：${goal}\n简单任务交给 worker，复杂任务交给 leader 并通过 team 授权分工。优先复用合适的空闲成员，按需扩编，不预设人数。完成后验收、释放成员并汇总结果。`;
+    }
     const leader = this.leaderRole.value().trim();
     const member = this.memberRole.value().trim();
-    const goal = this.goal.value().trim();
-    if (!leader || (this.members && !member) || !goal) throw new Error("请填写职业名称和任务目标。");
+    if (!leader || (this.members && !member)) throw new Error("请填写职业名称。");
     const agent = this.members ? "leader" : "worker";
     const team = this.members
       ? `每个一级任务的 team 配置 ${this.members} 名具名${member}（组内名称唯一），在 task 中要求负责人逐一派工并汇总成果。`
@@ -102,13 +107,24 @@ export class SwarmPlan {
           .cursor_pointer().hover(h => h.bg(t.hover))
           .on_click((_e, cx) => close(cx)).child("关闭")))
       .child(v_flex().flex_1().min_h(0).overflow_y_scroll().gap(9)
-        .child(div().text_color(t.muted).whitespace_normal().child("配置两级团队，由司令拆解任务并统筹成果。"))
-        .child(role("一级 · 负责人", "water", this.leaderRole, "leaders", this.leaders, "#388BD9"))
-        .child(role("二级 · 每组成员", "student", this.memberRole, "members", this.members, "#8A6AD5"))
-        .child(div().p(9).rounded(9).bg(t.is_dark ? "#233752" : "#EAF3FC")
-          .text_color(t.is_dark ? "#CBE4FF" : "#28577E").whitespace_normal()
-          .child(`${this.leaders} 名负责人 ×（1 + ${this.members} 名成员）= ${total} 名智能体`))
-        .child(div().text_size(11).text_color(t.dim).whitespace_normal().child("最多 128 名智能体；每级团队最多 32 人。二级可设为 0。"))
+        .child(h_flex().items_center().gap(8)
+          .child(div().flex_1().font_semibold().child(this.manual ? "手动编组" : "按需编组"))
+          .child(div().id("swarm-mode").px(8).py(4).rounded(7).text_color(t.accent)
+            .child(this.manual ? "改为按需编组" : "手动指定人数")
+            .when(!this.busy, el => el.cursor_pointer().hover(h => h.bg(t.hover)).on_click((_, cx) => {
+              this.manual = !this.manual;
+              this.message = "";
+              cx.notify();
+            }))))
+        .when(!this.manual, el => el.child(div().text_color(t.muted).whitespace_normal()
+          .child("简单任务交给 Worker，复杂任务由 Leader 组织团队。优先复用空闲成员，按需扩编。")))
+        .when(this.manual, el => el
+          .child(role("一级 · 负责人", "water", this.leaderRole, "leaders", this.leaders, "#388BD9"))
+          .child(role("二级 · 每组成员", "student", this.memberRole, "members", this.members, "#8A6AD5"))
+          .child(div().p(9).rounded(9).bg(t.is_dark ? "#233752" : "#EAF3FC")
+            .text_color(t.is_dark ? "#CBE4FF" : "#28577E").whitespace_normal()
+            .child(`${this.leaders} 名负责人 ×（1 + ${this.members} 名成员）= ${total} 名智能体`))
+          .child(div().text_size(11).text_color(t.dim).whitespace_normal().child("最多 128 名智能体；每级团队最多 32 人。二级可设为 0。")))
         .child(div().font_semibold().child("任务目标"))
         .child(div().h(76).px(8).py(6).rounded(8).border_1().border_color(t.border).bg(t.background)
           .child(this.busy ? div().whitespace_normal().child(this.goal.value())

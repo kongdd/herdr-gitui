@@ -1,4 +1,5 @@
 import { headcount, isLeader } from "../roster.js";
+import { currentManager } from "../../agents/pi-children.js";
 
 export const stem = 8;
 
@@ -29,9 +30,10 @@ export function chart(owner, teams, width, folded) {
         const elbow = compact ? y - 6 : end[1];
         const wire = [start, [start[0], elbow], [end[0], elbow]];
         if (compact) wire.push(end);
-        const box = { ...node, parent, x: left, y, w, h, wire, compact };
+        const detached = parent === root && (node.task.memberInfoInvalid || node.task.memberState === "available" || currentManager(node.task));
+        const box = { ...node, parent, x: left, y, w, h, wire: detached ? [] : wire, compact };
         boxes.push(box);
-        if (node.task.owner === owner) byNumber.set(node.task.n, box);
+        if (node.task.owner === owner && !node.task.historical && Number.isSafeInteger(node.task.n)) byNumber.set(node.task.n, box);
         if (node.children.length && !folded.has(node.key)) {
           place(box, node.children);
           box.bottom = height;
@@ -42,7 +44,8 @@ export function chart(owner, teams, width, folded) {
   place(root, leaders);
   let directLabel;
   if (leaders.length && direct.length) {
-    directLabel = { y: height + 6, count: direct.length };
+    directLabel = { y: height + 6, count: direct.length,
+      detached: direct.some(node => node.task.memberInfoInvalid || node.task.memberState === "available" || currentManager(node.task)) };
     height += 22;
   }
   place(root, direct);

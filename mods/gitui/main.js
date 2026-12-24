@@ -6,6 +6,7 @@ import Tabs, { openApp } from "./views/tabs.js";
 import Changes from "./views/changes.js";
 import Legion from "./legion/index.js";
 import Discussion from "./discussion/discussion.js";
+import Reorganization, { openReorganization } from "./agents/reorganization.js";
 import Menu from "./views/menu.js";
 import { SdkTask } from "./tasks/sdk-task.js";
 import { showSdkTask } from "./tasks/task-ui.js";
@@ -33,6 +34,7 @@ function agentMenu(t, options) {
   const items = options.manager
     ? [item("task-details", "Task Details", () => showSdkTask(options.manager))]
     : addressItems;
+  if (options.reorganizationMenu) items.push(item("reorganize-members", "成员整编", () => openReorganization(options.reorganizationMenu.owner, options.reorganizationMenu.session, options.reorganizationMenu.memberId)));
   if (options.archivable) items.push(item("archive-member", "归档成员", () => archiveMember(options.manager)));
   if (parent || tab) items.push(item("close-agent", "Close Agent", () => closeAgent(options)));
   const hasChildren = options.children?.length || options.sdk?.length;
@@ -61,6 +63,7 @@ export default class GitUI extends View {
     const options = props();
     // Render live tabs and focus at the root; retained child views can keep stale selections.
     if (options?.sdkTask) { this.sdkTask = new SdkTask(options, cx); return; }
+    if (options?.reorganization) { this.reorganization = new Reorganization(options, cx); return; }
     if (options?.discussion) { this.discussion = new Discussion(options, cx); return; }
     if (options?.part === "tabs") this.tabs = new Tabs(options, cx);
     else if (options?.part === "changes") this.changes = new Changes(cx);
@@ -85,6 +88,7 @@ export default class GitUI extends View {
 
   render(cx) {
     if (this.sdkTask) return this.sdkTask.render(theme());
+    if (this.reorganization) return this.reorganization.render(theme());
     if (this.discussion) return this.discussion.render(theme());
     if (this.tabs) return this.tabs.render(cx);
     if (this.changes) return this.changes.render(cx);

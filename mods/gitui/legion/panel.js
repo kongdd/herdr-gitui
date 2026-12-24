@@ -2,6 +2,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { run } from "herdr";
 import { archiveSelected, restoreMember, toggleCompleted } from "../agents/address.js";
+import { openReorganization } from "../agents/reorganization.js";
 import { icon } from "../tasks/task-ui.js";
 import { asset, line } from "./elements.js";
 
@@ -13,7 +14,7 @@ function layoutChoices(t, layouts, layout, select) {
       return h_flex().id(`layout-${id}`).role("list_box_option").aria_selected(current)
         .flex_1().h(26).items_center().justify_center().gap(4).rounded(6).cursor_pointer()
         .hover(el => el.bg(t.hover)).child(label)
-        .when(current, el => el.bg(t.hover).text_color(t.accent).font_semibold().child("✓"))
+        .when(current, el => el.min_w(50).bg(t.hover).text_color(t.accent).font_semibold().child("✓"))
         .on_click((_, cx) => select(id, cx));
     }));
 }
@@ -38,7 +39,7 @@ function archivePanel(t, archived, candidates) {
 }
 
 export default class Panel {
-  render(t, { session, master, roots, title, completed, archived, candidates, create, layouts, layout, selectLayout }) {
+  render(t, { session, master, roots, title, completed, archived, candidates, create, layouts, layout, selectLayout, snapshot }) {
     if (session !== this.session) {
       this.session = session;
       this.showArchive = false;
@@ -59,30 +60,37 @@ export default class Panel {
       .child(line(layouts[layout].label).text_size(13).font_semibold())
       .child(icon("chevron-down", 10).text_color(t.muted))
       .on_click((_, cx) => { this.layoutOpen = !this.layoutOpen; cx.notify(); });
-    const pick = h_flex().id("swarm-master").flex_initial().min_w(0).items_center().gap(3)
+    const canSwitchMaster = roots.length > 1;
+    const pick = h_flex().id("swarm-master").flex_initial().min_w(canSwitchMaster ? 15 : 0).items_center().gap(3)
       .text_color(t.muted).child(line(master.address))
-      .tooltip(roots.length > 1 ? `切换司令 · ${master.address}` : master.address);
-    if (roots.length > 1) pick.cursor_pointer().child(icon("chevron-down", 12))
+      .tooltip(canSwitchMaster ? `切换司令 · ${master.address}` : master.address);
+    if (canSwitchMaster) pick.h(28).cursor_pointer().child(icon("chevron-down", 12))
       .on_click((_, cx) => {
         this.layoutOpen = false;
         this.switching = !this.switching;
         cx.notify();
       });
-    panel.child(h_flex().items_center().gap(5).h(42).px(12).flex_none()
-      .child(heading).child(pick)
-      .child(h_flex().id("swarm-archive").flex_none().ml_auto().items_center().px(7).h(28).rounded(9).cursor_pointer()
+    const reorg = snapshot && Object.hasOwn(snapshot, "reorg");
+    const archivedCount = reorg ? new Set([...(snapshot.children ?? []), ...(snapshot.members ?? [])].filter(m => m?.memberState === "archived" && m.memberId).map(m => m.memberId)).size : archived.length;
+    const actions = h_flex().flex_none().max_w_full().ml_auto().items_center().gap(5)
+      .child(h_flex().id("swarm-archive").flex_initial().min_w(0).items_center().px(7).h(28).rounded(9).cursor_pointer()
         .hover(el => el.bg(t.hover)).tooltip("查看归档建议，归档或恢复当前司令的成员")
-        .child(`归档 ${archived.length}`).on_click((_, cx) => {
+        .child(line(`${reorg ? "整编" : "隐藏"} ${archivedCount}`)).on_click((_, cx) => {
+          if (reorg) { openReorganization(master.address, snapshot.session); return; }
           this.layoutOpen = false;
           this.showArchive = !this.showArchive;
           cx.notify();
         }))
-      .child(h_flex().id("swarm-new").flex_none().items_center().gap(4).px(10).h(28).rounded(9).cursor_pointer()
+      .child(!create ? line("派工已关闭 · /subagents on").text_color(t.muted) : h_flex().id("swarm-new").flex_none().items_center().gap(4).px(10).h(28).rounded(9).cursor_pointer()
         .bg("#5946E6").hover(el => el.bg("#735EFF")).text_color("#FFFFFF").font_semibold()
         .child(icon("plus", 14)).child("编组").on_click((event, cx) => {
           this.layoutOpen = false;
           create(event, cx);
-        })));
+        }));
+    // Wrap the actions as a group while leaving room for the commander picker.
+    panel.child(h_flex().w_full().flex_none().flex_wrap().items_center().gap(5).px(12).py(7)
+      .child(h_flex().flex_1().min_w(112).items_center().gap(5).child(heading).child(pick))
+      .child(actions));
     if (this.layoutOpen) panel.child(layoutChoices(t, layouts, layout, (id, cx) => {
       this.layoutOpen = false;
       selectLayout(id);

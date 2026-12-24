@@ -1,5 +1,5 @@
 // Plain Node and Herdr share this control client. Keep gpui imports out of this module.
-import { avatars, piChildren, piSnapshot } from "../agents/pi-children.js";
+import { avatars, memberInfo, piChildren, piSnapshot } from "../agents/pi-children.js";
 import { canTransfer, transferLeaders, transferParent } from "../agents/transfer.js";
 
 // Never send a slash command to a terminal, or pass label text as shell code.
@@ -75,6 +75,13 @@ function payloadJson(action, payload) {
   return JSON.stringify(payload);
 }
 
+/**
+ * @param {object} options
+ * @param {() => {address: string, state: string, labels?: Record<string, string>}[]} options.terminals
+ * @param {(address: string) => string} options.machineOf
+ * @param {(command: string, args: string[], options: {on: string, timeout: number}) => Promise<{code: number, stdout?: string, stderr?: string}>} options.exec
+ * @param {typeof piChildren} [options.children]
+ */
 export function createControlClient({ exec, terminals, machineOf, children = piChildren } = {}) {
   if ([exec, terminals, machineOf, children].some(fn => typeof fn !== "function"))
     throw new Error("Invalid SDK control client dependencies.");
@@ -181,7 +188,71 @@ export function createControlClient({ exec, terminals, machineOf, children = piC
     if (reply.ok !== true) throw new Error("Pi 未确认写入草稿，请检查输入框。");
   }
 
-  return { controlTask, controlRoom, draftSwarm, transferTask };
+  // A confirmation is bound to the exact preview displayed by this client.
+  const previews = new Map();
+  const requests = new Map();
+  async function controlMembers(owner, session, payload) {
+    const key = JSON.stringify([owner, session]);
+    const currentSnapshot = () => {
+      if (typeof owner !== "string" || !/^t[0-9a-z]+$/.test(terminalId(owner)))
+        throw new Error("无效的司令地址。");
+      const snapshot = piSnapshot(terminals().find(t => t.address === owner));
+      if (!snapshot || snapshot.session !== session) throw new Error("司令会话已切换。");
+      return snapshot;
+    };
+    const snapshot = currentSnapshot();
+    fields(payload, new Set(["action", "previewId", "memberIds"]), "members");
+    if (payload.action === "preview") {
+      if (Object.keys(payload).length !== 1) throw new Error("无效的预览请求。");
+      previews.delete(key);
+    } else if (payload.action === "archive" || payload.action === "recall") {
+      const preview = previews.get(key);
+      const meta = snapshot.reorg;
+      const members = snapshot.members ?? [];
+      if (!preview || !preview.complete || payload.previewId !== preview.previewId ||
+          !Array.isArray(payload.memberIds) || !payload.memberIds.length ||
+          new Set(payload.memberIds).size !== payload.memberIds.length ||
+          !payload.memberIds.every(id => preview.members.some(m => m.memberId === id &&
+            (payload.action === "archive" ? m.eligible && !m.archived : m.archived))) ||
+          snapshot.membersTruncated === true || !Array.isArray(members) ||
+          members.some(m => !isObject(m) || !isTaskRef(m.memberId) || m.memberId === null ||
+            typeof m.member !== "string" || !m.member.trim() || typeof m.agent !== "string" || !m.agent.trim() || !memberInfo(m).memberState) ||
+          new Set(members.map(m => m.memberId)).size !== members.length ||
+          meta?.version !== 1 || meta.complete !== true ||
+          meta.tasks !== snapshot.children.filter(c => c?.backend === "sdk").length || meta.members !== members.length ||
+          children(terminals().find(t => t.address === owner), new Map(terminals().map(t => [t.address, t])))
+            .filter(c => c.owner === owner).length !== meta.tasks)
+        throw new Error("预览或成员快照不完整，请重新核对。");
+      previews.delete(key);
+    } else throw new Error("无效的成员操作。");
+
+    const request = Symbol();
+    requests.set(key, request);
+    const reply = await send({ owner, session, id: "roster" }, "members", JSON.stringify(payload));
+    currentSnapshot();
+    if (requests.get(key) !== request) throw new Error("成员操作已被更新，请重新核对。");
+    if (reply.status !== "idle" || reply.ok !== true || !isObject(reply.result))
+      throw new Error("Pi 未确认成员操作。");
+    const result = reply.result;
+    if (payload.action === "preview") {
+      if (typeof result.previewId !== "string" || !result.previewId || typeof result.complete !== "boolean" ||
+          !Array.isArray(result.members) || result.members.some(m => !isObject(m) ||
+            typeof m.memberId !== "string" || !m.memberId || typeof m.name !== "string" ||
+            typeof m.role !== "string" || typeof m.version !== "string" || !m.version ||
+            typeof m.archived !== "boolean" || typeof m.eligible !== "boolean" ||
+            (m.latestTaskId !== undefined && typeof m.latestTaskId !== "string") ||
+            (m.reason !== undefined && typeof m.reason !== "string")) ||
+          new Set(result.members.map(m => m.memberId)).size !== result.members.length)
+        throw new Error("Pi 返回的成员预览无效。");
+      previews.set(key, structuredClone(result));
+    } else if (!["kept", "archived", "skipped", "recalled"].every(k =>
+      Number.isSafeInteger(result[k]) && result[k] >= 0) ||
+      (payload.action === "archive" ? result.recalled !== 0 || result.archived + result.skipped !== payload.memberIds.length
+        : result.archived !== 0 || result.recalled + result.skipped !== payload.memberIds.length)) throw new Error("Pi 返回的操作计数无效。");
+    return result;
+  }
+
+  return { controlTask, controlRoom, draftSwarm, transferTask, controlMembers };
 }
 
 let configured;
@@ -203,6 +274,10 @@ async function client() {
     machineOf,
   });
   return configured;
+}
+
+export async function controlMembers(owner, session, payload) {
+  return (await client()).controlMembers(owner, session, payload);
 }
 
 export async function controlTask(task, verb, text) {
