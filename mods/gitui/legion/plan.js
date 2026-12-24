@@ -34,7 +34,7 @@ export class SwarmPlan {
     const team = this.members
       ? `每个一级任务的 team 配置 ${this.members} 名具名${member}（组内名称唯一），在 task 中要求负责人逐一派工并汇总成果。`
       : "各一级任务不配置下属，由各负责人独立完成并汇报。";
-    return `任务目标：${goal}\n请使用 SDK 的 subagent.tasks 并行执行：创建 ${this.leaders} 个顶层任务，agent 均为 ${agent}，name 使用具名${leader}。${team}\n请合理拆分任务、明确交付物并综合各负责人结果；不要设置过低的 concurrency，不使用 discussion。`;
+    return `任务目标：${goal}\n请使用 SDK 的 subagent.tasks 并行执行：创建 ${this.leaders} 个顶层任务，agent 均为 ${agent}，name 使用具名${leader}。${team}\n请合理拆分任务、明确交付物并综合各负责人结果，不使用 discussion。`;
   }
 
   render(t, master, snapshot, close, active) {

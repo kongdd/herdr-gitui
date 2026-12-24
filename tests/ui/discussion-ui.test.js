@@ -825,7 +825,7 @@ test("Legion uses independent workers when no members are assigned", async () =>
   const plan = new SwarmPlan();
   plan.goal.set_value("分析洪水风险");
   assert.match(plan.instruction(), /worker.*leader.*team.*复用/);
-  assert.doesNotMatch(plan.instruction(), /\d|博士生|水文学家/);
+  assert.doesNotMatch(plan.instruction(), /\d|博士生|水文学家|concurrency/);
   plan.manual = true;
   plan.members = 0;
   assert.match(plan.instruction(), /agent 均为 worker/);
